@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0",
+  "created_utc": "2026-09-24T06:39:18.437885+00:00",
+  "name": "DC_46_32_h",
+  "width": 1024,
+  "height": 1024,
+  "units": "metres",
+  "units_label": "m",
+  "pixel_size_m": 0.33,
+  "accuracy_context": {
+    "rmse": 7.051355838775635,
+    "source": "Tier C vs GAMUS nDSM"
+  },
+  "is_metric": true,
+  "height_file": "height.bin",
+  "height_dtype": "float32-le",
+  "texture_file": "texture.png",
+  "statistics": {
+    "min": 0.18668821454048157,
+    "max": 37.186397552490234,
+    "mean": 10.61174488067627,
+    "valid_pixels": 1048576,
+    "invalid_pixels": 0
+  },
+  "masking": {
+    "applied": true,
+    "rule": {
+      "fill_values": [
+        -5.0
+      ],
+      "mask_tile_min_if_fraction_above": 0.02,
+      "floor_must_be_negative": true,
+      "exclude_unlabeled": true,
+      "mask_negative": false,
+      "exclude_tile_if_masked_fraction_above": 0.2,
+      "min_valid_pixels": 10000
+    },
+    "pixels_masked_to_nan": 0,
+    "invalidity_source": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/04a1a6f9-3e65-47e2-98a7-362dae12a089/scratchpad/DC_46_32_gt.npy",
+    "note": "Masked fill (e.g. the DC -5.000 value) is stored as NaN so the renderer can show it as absent. It must never be drawn at its raw value, which would look like a real depression."
+  },
+  "label_coverage": null,
+  "source": {
+    "height": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/04a1a6f9-3e65-47e2-98a7-362dae12a089/scratchpad/DC_46_32_h.npy",
+    "texture": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/val_rgb/DC_46_32.png",
+    "labels": null
+  },
+  "provenance": {}
+}

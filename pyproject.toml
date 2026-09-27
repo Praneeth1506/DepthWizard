@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stage1-depth"
+version = "0.1.0"
+description = "Stage 1: relative depth extraction from single-view RGB remote sensing imagery (SIH 2026, ISRO/SAC)"
+requires-python = ">=3.10"
+dependencies = [
+    "torch==2.14.0",
+    "torchvision==0.29.0",
+    "transformers==5.17.0",
+    "Pillow==12.3.0",
+    "rasterio==1.5.1",
+    "numpy==2.5.3",
+    "PyYAML==6.0.3",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+# Lets `pytest` work straight from a clone with no install step.
+pythonpath = ["src", "."]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: needs the real Depth Anything V2 checkpoint (downloads ~100MB-1.3GB on first run). Deselect with: -m 'not slow'",
+]
+
+# Ruff is not in requirements.txt (it is not needed to run or test Stage 1),
+# but this config is here so that `ruff check .` reproduces exactly the rules
+# the Stage 1 code was reviewed against:  pipx run ruff check .
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ANN", "D"]
+ignore = [
+    "D203",   # conflicts with D211 (blank line before class docstring)
+    "D213",   # conflicts with D212 (multi-line summary on the first line)
+    "D413",   # trailing blank line after the last docstring section
+    "E501",   # long lines are reported by the formatter, not the linter
+    "ANN401", # **kwargs: Any is deliberate on the Stage 2 stub
+    "D107",   # __init__ is documented in its class docstring
+    "B008",   # Depends()/File() in defaults is the FastAPI idiom, not a bug
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"

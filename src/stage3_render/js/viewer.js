@@ -1,0 +1,1045 @@
+/**
+ * Stage 3 terrain viewer.
+ *
+ * Takes a scene payload (heights + texture) and renders a navigable 3D scene.
+ * It knows nothing about Stage 1, Stage 2 or GAMUS: georeferenced and relative
+ * inputs arrive in the same shape and are rendered identically, with only the
+ * unit label differing. That is the property that keeps this usable for the
+ * large georeferenced ISRO scene later.
+ */
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+import {
+  buildTerrainGeometry, clampFlyPosition, defaultExaggeration, heightStats,
+  spacingFor,
+} from './heightmap.js';
+import {
+  MEASURE_OK, formatMeasurement, localGradient, measureHeight, measureSlope,
+  sampleHeight, slopeUnavailableReason, worldToPixel,
+} from './measure.js';
+import { formatHeight, loadScene } from './scene-loader.js';
+
+/** Current world extent of the mesh along its longest axis. @returns {number} Metres. */
+function meshExtent() {
+  return Math.max(
+    (state.gridWidth - 1) * state.spacing,
+    (state.gridHeight - 1) * state.spacing,
+  ) || 1;
+}
+
+const state = {
+  scene: null, camera: null, renderer: null, mesh: null,
+  orbit: null, fly: null, mode: 'orbit',
+  data: null, texture: null,
+  resolution: 512, exaggeration: 1, invalidPolicy: 'hole', shading: 'texture',
+  baseHeights: null, appliedExaggeration: 1, normalTimer: 0, defaultExaggeration: 1,
+  gridWidth: 0, gridHeight: 0, verticalCentre: 0, spacing: 1, accuracyNote: null,
+  tool: 'off', pending: null, measurements: [], markerGroup: null, refusalTimer: 0,
+  raycaster: null, pointer: null,
+  keys: new Set(), lastFrame: performance.now(), fpsAccum: [], velocity: new THREE.Vector3(),
+};
+
+const el = (id) => document.getElementById(id);
+
+/**
+ * Build (or rebuild) the terrain mesh from the loaded scene.
+ *
+ * @returns {void}
+ */
+function rebuildMesh() {
+  const { heights, meta } = state.data;
+  const provisional = spacingFor(meta, Math.max(2, Math.min(state.resolution, meta.width)));
+  const built = buildTerrainGeometry({
+    heights, width: meta.width, height: meta.height,
+    resolution: state.resolution,
+    exaggeration: state.exaggeration,
+    spacing: provisional,
+    invalidPolicy: state.invalidPolicy,
+  });
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(built.positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(built.uvs, 2));
+  geometry.setIndex(new THREE.BufferAttribute(built.indices, 1));
+  geometry.computeVertexNormals();
+
+  if (state.mesh) {
+    state.scene.remove(state.mesh);
+    state.mesh.geometry.dispose();
+    state.mesh.material.dispose();
+  }
+
+  // Keep the unexaggerated Y of every vertex so the exaggeration slider can
+  // rescale in place. Rebuilding the whole geometry costs ~130 ms at full
+  // raster resolution, which turns a slider drag into a slideshow.
+  const base = new Float32Array(built.stats.vertexCount);
+  for (let i = 0, v = 0; i < built.positions.length; i += 3, v += 1) {
+    base[v] = state.exaggeration === 0 ? 0 : built.positions[i + 1] / state.exaggeration;
+  }
+  state.baseHeights = base;
+  state.appliedExaggeration = state.exaggeration;
+
+  const material = makeMaterial(built, geometry);
+  state.mesh = new THREE.Mesh(geometry, material);
+  state.mesh.frustumCulled = false;
+  state.scene.add(state.mesh);
+
+  state.spacing = spacingFor(meta, built.gridWidth);
+  state.gridWidth = built.gridWidth;
+  state.gridHeight = built.gridHeight;
+  el('verts').textContent = built.stats.vertexCount.toLocaleString();
+  el('tris').textContent = built.stats.triangleCount.toLocaleString();
+}
+
+/**
+ * Rescale existing vertex heights without rebuilding the mesh.
+ *
+ * Used by the exaggeration slider: only Y changes, so the index buffer, UVs
+ * and X/Z positions are all still valid. Normals are recomputed because
+ * lighting would otherwise stay flat as the relief grows.
+ *
+ * Normals are NOT recomputed here. At full raster resolution that costs over
+ * 100 ms on 2M triangles, which would make a slider drag stutter badly. They
+ * are refreshed once the slider settles, via {@link scheduleNormalRefresh}.
+ *
+ * @returns {boolean} True if the fast path applied.
+ */
+function applyExaggerationInPlace() {
+  if (!state.mesh || !state.baseHeights) return false;
+  const attr = state.mesh.geometry.getAttribute('position');
+  const base = state.baseHeights;
+  for (let v = 0; v < base.length; v += 1) {
+    attr.array[v * 3 + 1] = base[v] * state.exaggeration;
+  }
+  attr.needsUpdate = true;
+  state.appliedExaggeration = state.exaggeration;
+  scheduleNormalRefresh();
+  return true;
+}
+
+/**
+ * Recompute lighting normals once the user stops dragging.
+ *
+ * Shading is briefly stale mid-drag, which is far less noticeable than the
+ * frame rate collapsing while the slider moves.
+ *
+ * @returns {void}
+ */
+function scheduleNormalRefresh() {
+  clearTimeout(state.normalTimer);
+  state.normalTimer = setTimeout(() => {
+    if (!state.mesh) return;
+    state.mesh.geometry.computeVertexNormals();
+    state.mesh.geometry.computeBoundingSphere();
+  }, 140);
+}
+
+/**
+ * Create the surface material for the current shading mode.
+ *
+ * @param {object} built Output of buildTerrainGeometry, for the height range.
+ * @param {THREE.BufferGeometry} geometry The geometry this material will be
+ *   applied to. The height ramp writes a per-vertex colour attribute, and it
+ *   has to land on THIS geometry: writing it to `state.mesh` instead targeted
+ *   the previous mesh, whose geometry had already been disposed, so the new
+ *   one was drawn with `vertexColors: true` and no colours — solid black.
+ * @returns {THREE.Material} The material to use.
+ */
+function makeMaterial(built, geometry) {
+  if (state.shading === 'wireframe') {
+    return new THREE.MeshBasicMaterial({ color: 0x5ac8fa, wireframe: true });
+  }
+  if (state.shading === 'height') {
+    // Colour by height. Uses the same viridis-like ramp idea as Stage 1's
+    // previews so the two are visually comparable.
+    const { minHeight, maxHeight } = built.stats;
+    const span = (maxHeight - minHeight) || 1;
+    const colors = new Float32Array((built.positions.length / 3) * 3);
+    for (let i = 0, v = 0; i < built.positions.length; i += 3, v += 3) {
+      const t = (built.positions[i + 1] / state.exaggeration - minHeight) / span;
+      const c = new THREE.Color().setHSL(0.72 - 0.72 * Math.min(Math.max(t, 0), 1), 0.75, 0.45);
+      colors[v] = c.r; colors[v + 1] = c.g; colors[v + 2] = c.b;
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide,
+    });
+  }
+  return new THREE.MeshStandardMaterial({
+    map: state.texture, roughness: 0.95, metalness: 0, side: THREE.DoubleSide,
+  });
+}
+
+/**
+ * Place the camera so the whole tile is in view.
+ *
+ * @returns {void}
+ */
+function resetView() {
+  const { meta } = state.data;
+  const extent = meshExtent();
+  // Look at the terrain's own vertical centre, not at y=0. An absolute DSM
+  // sits thousands of metres above the datum -- an alpine scene calibrated
+  // against SRTM lands around 2500 m -- so targeting the origin points the
+  // camera at empty space below the mesh and the scene renders blank.
+  const centre = state.verticalCentre * state.exaggeration;
+  // Clip planes must suit the scene's real size: a 25 km alpine scene and a
+  // 340 m city tile differ by two orders of magnitude, and a fixed far plane
+  // clips one or destroys depth precision on the other.
+  state.camera.near = Math.max(extent / 5000, 0.05);
+  state.camera.far = extent * 20;
+  state.camera.updateProjectionMatrix();
+  // Framed so the tile fills most of the viewport at the default 55 degree
+  // field of view; a scene that opens as a postage stamp reads as broken.
+  state.camera.position.set(extent * 0.28, centre + extent * 0.30, extent * 0.42);
+  state.orbit.target.set(0, centre, 0);
+  state.orbit.update();
+}
+
+/**
+ * Point the camera at the horizon, keeping the direction it already faces.
+ *
+ * The orbit camera looks DOWN at the tile -- that is what orbiting a terrain
+ * means -- and first-person mode inherits whatever orientation it is handed.
+ * Entering it from a default orbit view therefore put the user on a steep
+ * downward tilt, so descending to ground level landed them looking at the
+ * surface a few metres ahead instead of at the scene. Levelling on entry is
+ * the whole fix: pitch to zero, yaw untouched, so you keep facing whatever you
+ * were looking at, from a standing posture.
+ *
+ * Yaw is taken from the camera's own forward vector rather than from an Euler
+ * decomposition, because a camera looking straight down -- reachable by
+ * dragging the orbit view to the top -- is gimbal-locked, and the yaw read out
+ * of it there is arbitrary. In that one case the orbit rig's azimuth is the
+ * meaningful heading, and it is well defined at any polar angle.
+ *
+ * Roll is zeroed as well. Orbit never introduces any, but a horizon that is
+ * not level is the single most obviously "broken-looking" thing a 3D view can
+ * do, and it costs nothing to rule out.
+ *
+ * @returns {void}
+ */
+function levelCamera() {
+  const forward = state.camera.getWorldDirection(new THREE.Vector3());
+  const horizontal = Math.hypot(forward.x, forward.z);
+  // ~0.06 degrees off vertical. Below that the horizontal component is noise.
+  const yaw = horizontal > 1e-3
+    ? Math.atan2(-forward.x, -forward.z)
+    : state.orbit.getAzimuthalAngle();
+  state.camera.quaternion.setFromEuler(new THREE.Euler(0, yaw, 0, 'YXZ'));
+}
+
+/**
+ * Switch between orbit and first-person navigation.
+ *
+ * @param {string} mode Either 'orbit' or 'fly'.
+ * @returns {void}
+ */
+function setMode(mode) {
+  const entering = mode === 'fly' && state.mode !== 'fly';
+  state.mode = mode;
+  const flying = mode === 'fly';
+  // Only on the transition INTO fly: re-levelling a camera the user has
+  // already aimed in first-person would throw their view away.
+  if (entering) levelCamera();
+  state.orbit.enabled = !flying && state.tool === 'off';
+  el('mode-orbit').setAttribute('aria-pressed', String(!flying));
+  el('mode-fly').setAttribute('aria-pressed', String(flying));
+  el('help-orbit').hidden = flying;
+  el('help-fly').hidden = !flying;
+  if (!flying && state.fly.isLocked) state.fly.unlock();
+}
+
+/**
+ * Keep the first-person camera inside the world it is meant to be flying over.
+ *
+ * Two ways to lose the scene entirely, both reachable in a couple of seconds
+ * of held keys: descend through the terrain, where the surface is drawn from
+ * the back and the view turns into an unlit mess, or run outward until the
+ * tile is a speck. Neither is recoverable in front of an audience without
+ * pressing R, so movement is bounded rather than trusted.
+ *
+ * The floor is read from the SOURCE raster under the camera, the same lookup
+ * the measuring tools use, then scaled by the current exaggeration — so it
+ * tracks the surface actually being drawn, including at 8x on Madrid.
+ *
+ * @returns {void}
+ */
+function clampFlyCamera() {
+  const position = state.camera.position;
+
+  // The floor is the terrain directly under the camera, read from the SOURCE
+  // raster -- the same lookup the measuring tools use -- so it holds at any
+  // mesh resolution. Off the edge of the tile, the scene's own minimum stands
+  // in for it.
+  let floor = state.data.meta.statistics?.min ?? state.verticalCentre;
+  const cell = worldToPixel(position.x, position.z, state.data.meta,
+    state.gridWidth, state.gridHeight, state.spacing);
+  if (cell.inside) {
+    const sample = sampleHeight(state.data.heights, state.data.meta, cell.col, cell.row);
+    if (sample.status === MEASURE_OK) floor = sample.height;
+  }
+
+  const bounded = clampFlyPosition(position, {
+    extent: meshExtent(),
+    floor: floor * state.exaggeration,
+    centre: state.verticalCentre * state.exaggeration,
+  });
+  position.set(bounded.x, bounded.y, bounded.z);
+}
+
+/**
+ * Advance first-person movement for one frame.
+ *
+ * @param {number} dt Seconds since the previous frame.
+ * @returns {void}
+ */
+function stepFly(dt) {
+  if (!state.fly.isLocked) return;
+  const extent = meshExtent();
+  const base = extent * 0.18;
+  const speed = base * (state.keys.has('ControlLeft') || state.keys.has('ControlRight') ? 3.5 : 1);
+  const forward = (state.keys.has('KeyW') ? 1 : 0) - (state.keys.has('KeyS') ? 1 : 0);
+  const strafe = (state.keys.has('KeyD') ? 1 : 0) - (state.keys.has('KeyA') ? 1 : 0);
+  const lift = (state.keys.has('Space') ? 1 : 0)
+    - (state.keys.has('ShiftLeft') || state.keys.has('ShiftRight') ? 1 : 0);
+  if (forward) state.fly.moveForward(forward * speed * dt);
+  if (strafe) state.fly.moveRight(strafe * speed * dt);
+  if (lift) state.camera.position.y += lift * speed * dt;
+  clampFlyCamera();
+}
+
+/**
+ * Convert a pointer event to a raster cell on the terrain.
+ *
+ * Raycasts against the displayed mesh to find WHERE the user clicked, then
+ * discards the mesh's Y entirely: the height is read from the source raster.
+ * That is what makes a measurement independent of vertical exaggeration and of
+ * the display mesh resolution.
+ *
+ * @param {PointerEvent} event The click.
+ * @returns {{col: number, row: number}|null} Raster cell, or null if off-terrain.
+ */
+function pickCell(event) {
+  if (!state.mesh) return null;
+  const rect = state.renderer.domElement.getBoundingClientRect();
+  state.pointer.set(
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    -((event.clientY - rect.top) / rect.height) * 2 + 1,
+  );
+  state.raycaster.setFromCamera(state.pointer, state.camera);
+  const hit = state.raycaster.intersectObject(state.mesh, false)[0];
+  if (!hit) return null;
+  const cell = worldToPixel(hit.point.x, hit.point.z, state.data.meta,
+    state.gridWidth, state.gridHeight, state.spacing);
+  return cell.inside ? { col: cell.col, row: cell.row } : null;
+}
+
+/**
+ * World position of a raster cell, at its exaggerated display height.
+ *
+ * Markers must sit on the surface the user can see, so this one DOES apply
+ * exaggeration — unlike the measurement itself.
+ *
+ * @param {{col: number, row: number}} cell Raster cell.
+ * @returns {THREE.Vector3} World position.
+ */
+function cellToWorld(cell) {
+  const { meta } = state.data;
+  const halfX = ((state.gridWidth - 1) * state.spacing) / 2;
+  const halfZ = ((state.gridHeight - 1) * state.spacing) / 2;
+  const sample = sampleHeight(state.data.heights, meta, cell.col, cell.row);
+  return new THREE.Vector3(
+    (cell.col / (meta.width - 1)) * (state.gridWidth - 1) * state.spacing - halfX,
+    (sample.height ?? 0) * state.exaggeration,
+    (cell.row / (meta.height - 1)) * (state.gridHeight - 1) * state.spacing - halfZ,
+  );
+}
+
+/**
+ * Handle a click while a measurement tool is active.
+ *
+ * @param {PointerEvent} event The click.
+ * @returns {void}
+ */
+function onMeasureClick(event) {
+  // Pointer lock ends on Esc, and the hint then says to click the scene to
+  // resume. It used to say so without anything listening: the only handler on
+  // the canvas was this one, which returns immediately when no measuring tool
+  // is active, so the click did nothing at all.
+  //
+  // Resuming must NOT depend on the measuring tool being off. Measure, then
+  // fly, then press Esc -- the order the demo actually runs in -- and the tool
+  // is still armed, so a click used to take a measurement instead of giving
+  // the mouse back. That left the scene frozen: no pointer lock, and no orbit
+  // either, because orbit stays disabled while a tool is armed. The hint said
+  // to click, clicking silently logged phantom measurements, and the only way
+  // out was a control the hint never mentioned.
+  if (state.mode === 'fly' && !state.fly.isLocked) {
+    state.fly.lock();
+    return;
+  }
+  // A click with the mouse captured is a look, not a measurement: the pointer
+  // is frozen, so its coordinates address wherever the cursor was when lock
+  // began, not what is under the crosshair now.
+  if (state.fly.isLocked) return;
+  if (state.tool === 'off') return;
+  const cell = pickCell(event);
+  if (!cell) {
+    // The ray missed the surface. With the default hole policy, triangles over
+    // no-data are not drawn at all, so a click into a gap lands on nothing.
+    // Saying so is required: silently ignoring the click looks like the tool
+    // is broken, and is not the "refuse or warn" the data honesty rules ask
+    // for.
+    showPickRefusal();
+    return;
+  }
+  if (!state.pending) {
+    state.pending = cell;
+    drawMarkers();
+    updateReadout();
+    return;
+  }
+  const meta = state.data.meta;
+  const result = state.tool === 'height'
+    ? measureHeight(state.pending, cell, state.data.heights, meta)
+    : measureSlope(state.pending, cell, state.data.heights, meta);
+  state.measurements.push({ tool: state.tool, a: state.pending, b: cell, result });
+  state.pending = null;
+  drawMarkers();
+  renderMeasurements();
+  updateReadout();
+}
+
+/**
+ * Tell the user a click could not be turned into a measurement point.
+ *
+ * @returns {void}
+ */
+function showPickRefusal() {
+  const box = el('measure-readout');
+  box.hidden = false;
+  box.classList.add('warn');
+  box.innerHTML = '<b>No surface there.</b><br>'
+    + '<span class="idx">That point has no elevation data, so it is drawn as a '
+    + 'hole. Nothing is measured across a gap — pick a point on the terrain.</span>';
+  clearTimeout(state.refusalTimer);
+  state.refusalTimer = setTimeout(() => {
+    box.classList.remove('warn');
+    updateReadout();
+  }, 4000);
+}
+
+/**
+ * Redraw the 3D markers and connecting lines for every measurement.
+ *
+ * @returns {void}
+ */
+function drawMarkers() {
+  if (state.markerGroup) {
+    state.scene.remove(state.markerGroup);
+    state.markerGroup.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+  }
+  const group = new THREE.Group();
+  const extent = meshExtent();
+  const radius = Math.max(extent * 0.004, 0.5);
+
+  const addPoint = (cell, colour) => {
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 12, 12),
+      new THREE.MeshBasicMaterial({ color: colour, depthTest: false }));
+    dot.position.copy(cellToWorld(cell));
+    dot.renderOrder = 10;
+    group.add(dot);
+  };
+
+  for (const m of state.measurements) {
+    const ok = m.result.status === MEASURE_OK;
+    const colour = ok ? 0x5ac8fa : 0xffb020;
+    addPoint(m.a, colour);
+    addPoint(m.b, colour);
+    const from = cellToWorld(m.a);
+    const to = cellToWorld(m.b);
+    // A vertical leg from the base up to the top's height makes the quantity
+    // being reported visible: it is the height difference, not the slant.
+    const corner = new THREE.Vector3(from.x, to.y, from.z);
+    const line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([from, corner, to]),
+      new THREE.LineBasicMaterial({ color: colour, depthTest: false }));
+    line.renderOrder = 10;
+    group.add(line);
+  }
+  if (state.pending) addPoint(state.pending, 0x3ddc97);
+
+  state.markerGroup = group;
+  state.scene.add(group);
+}
+
+/**
+ * Position the floating labels over their measurements.
+ *
+ * @returns {void}
+ */
+function updateLabels() {
+  const host = el('labels');
+  const needed = state.measurements.length;
+  while (host.children.length < needed) {
+    const div = document.createElement('div');
+    div.className = 'm-label';
+    // Two elements rather than one string. "1. 3.46 m" read as two numbers at
+    // a glance -- the serial number sat in the same size, weight and colour as
+    // the measurement, so nothing said which of the two was the answer. The
+    // index now sits in its own small dim badge and the value carries the
+    // label's full weight, so there is one number in the reading position.
+    // Built once here rather than per frame: this runs inside the render loop.
+    div.append(Object.assign(document.createElement('span'), { className: 'm-idx' }),
+               Object.assign(document.createElement('span'), { className: 'm-val' }));
+    host.appendChild(div);
+  }
+  while (host.children.length > needed) host.lastChild.remove();
+
+  const meta = state.data.meta;
+  // The badge only earns its place once there is something to tell apart. With
+  // a single measurement on screen there is nothing to match against the side
+  // panel, so the label is just the value.
+  const numbered = needed > 1;
+  state.measurements.forEach((m, index) => {
+    const label = host.children[index];
+    const mid = cellToWorld(m.a).lerp(cellToWorld(m.b), 0.5);
+    const projected = mid.clone().project(state.camera);
+    const visible = projected.z < 1;
+    label.style.display = visible ? 'flex' : 'none';
+    if (!visible) return;
+    label.style.left = `${(projected.x * 0.5 + 0.5) * window.innerWidth}px`;
+    label.style.top = `${(-projected.y * 0.5 + 0.5) * window.innerHeight}px`;
+    label.className = `m-label${m.result.status === MEASURE_OK ? '' : ' warn'}`;
+    const [badge, value] = label.children;
+    badge.hidden = !numbered;
+    badge.textContent = numbered ? String(index + 1) : '';
+    // summarise() is unchanged, so the unit stays welded to the number it
+    // belongs to -- "3.46 m" on a metric scene, "3.46 rel" on a relative one,
+    // never a bare figure.
+    value.textContent = summarise(m, meta);
+  });
+}
+
+/**
+ * One-line text for a measurement, or the reason it was refused.
+ *
+ * @param {object} m Measurement record.
+ * @param {object} meta Scene metadata.
+ * @returns {string} Display text.
+ */
+function summarise(m, meta) {
+  const { result } = m;
+  if (result.status === 'no_data') return 'no data at this point';
+  if (result.status === 'out_of_bounds') return 'outside the raster';
+  if (result.status === 'zero_run') return 'pick two different points';
+  if (m.tool === 'height') return formatMeasurement(result.rise, meta);
+  if (!result.pixelSizeKnown) {
+    return result.unavailable === 'relative_heights'
+      ? 'slope needs metric heights'
+      : 'slope needs pixel size';
+  }
+  return `${result.degrees.toFixed(1)}° · ${result.percent.toFixed(0)}%`;
+}
+
+/**
+ * Rebuild the measurement list in the side panel.
+ *
+ * Measurements persist and accumulate so several structures can be compared in
+ * one session, which is the usual reason to measure anything at all.
+ *
+ * @returns {void}
+ */
+function renderMeasurements() {
+  const host = el('measure-list');
+  const meta = state.data.meta;
+  host.innerHTML = state.measurements.map((m, i) => {
+    const ok = m.result.status === MEASURE_OK;
+    const detail = m.tool === 'height' && ok
+      ? `base ${formatMeasurement(m.result.base, meta)} → top ${formatMeasurement(m.result.top, meta)}`
+      : (m.tool === 'slope' && ok && m.result.pixelSizeKnown
+        ? `rise ${formatMeasurement(m.result.rise, meta)} over ${m.result.run.toFixed(1)} m`
+        : '');
+    return `<div class="m-item${ok ? '' : ' warn'}">
+        <span class="idx">${i + 1}. ${m.tool}</span>
+        <span><b>${summarise(m, meta)}</b><br><span class="idx">${detail}</span></span>
+      </div>`;
+  }).join('');
+  el('measure-clear').hidden = state.measurements.length === 0;
+}
+
+/**
+ * Update the live single-point readout for the pending click.
+ *
+ * @returns {void}
+ */
+function updateReadout() {
+  const box = el('measure-readout');
+  box.classList.remove('warn');
+  if (state.tool === 'off' || !state.pending) {
+    box.hidden = state.tool === 'off';
+    if (state.tool !== 'off') {
+      box.innerHTML = '<span class="idx">'
+        + (state.tool === 'height'
+          ? 'Click the first point (the base).'
+          : 'Click the first point.') + '</span>';
+    }
+    return;
+  }
+  const meta = state.data.meta;
+  const point = sampleHeight(state.data.heights, meta, state.pending.col, state.pending.row);
+  const gradient = localGradient(state.pending, state.data.heights, meta);
+  box.hidden = false;
+  box.innerHTML = `<b>First point set.</b><br>
+    height here: <b>${formatMeasurement(point.height, meta)}</b><br>
+    ${gradient.status === MEASURE_OK && gradient.pixelSizeKnown
+      ? `local gradient: <b>${gradient.degrees.toFixed(1)}°</b><br>` : ''}
+    <span class="idx">Now click the ${state.tool === 'height' ? 'top' : 'second'} point.</span>`;
+}
+
+/**
+ * Switch measurement tool.
+ *
+ * @param {string} tool One of 'off', 'height', 'slope'.
+ * @returns {void}
+ */
+function setTool(tool) {
+  state.tool = tool;
+  state.pending = null;
+  for (const name of ['off', 'height', 'slope']) {
+    el(`tool-${name}`).setAttribute('aria-pressed', String(name === tool));
+  }
+  el('help-measure').hidden = tool === 'off';
+  const meta = state.data?.meta;
+  el('tool-hint').textContent = tool === 'off'
+    ? 'Pick a tool, then click two points on the terrain.'
+    : (tool === 'height'
+      ? 'Click the base of a structure, then its top.'
+      : 'Click two points to measure the grade between them.');
+  if (tool === 'slope' && meta) {
+    const missing = slopeUnavailableReason(meta);
+    if (missing === 'no_pixel_size') {
+      el('tool-hint').textContent = 'Slope needs the ground sample distance, which this '
+        + 'scene does not carry. Export it with --pixel-size to enable slope.';
+    } else if (missing === 'relative_heights') {
+      // Both legs of the angle have to be in the same unit. This scene has a
+      // real horizontal metre and an arbitrary vertical one.
+      el('tool-hint').textContent = 'Slope needs metric heights. This scene is relative '
+        + 'depth, so an angle between its values and a real distance has no meaning. '
+        + 'Height differences are still shown, in relative units.';
+    }
+  }
+  state.orbit.enabled = tool === 'off' && state.mode === 'orbit';
+  showAccuracyNote();
+  drawMarkers();
+  updateReadout();
+}
+
+/**
+ * What a slope reading may be claimed to mean.
+ *
+ * Slope accuracy has never been measured against reference data, so saying
+ * nothing would leave it as the one number on screen with no stated
+ * uncertainty beside it. It is worse than the height error rather than better:
+ * a slope is a difference of two heights divided by a horizontal distance, so
+ * it carries both heights' error and a short baseline divides it by a small
+ * number. Shown only while the slope tool is armed, alongside the scene's
+ * height accuracy rather than in place of it.
+ */
+const SLOPE_UNVALIDATED = '<b>Slope accuracy is unvalidated</b> — it has never '
+  + 'been measured against reference data. A slope is a difference of two '
+  + 'heights over a horizontal distance, so it carries the error of both and '
+  + 'divides it by that distance: over a short baseline that makes the error '
+  + 'larger, not smaller.';
+
+/**
+ * Show the accuracy note only while a measurement tool is active.
+ *
+ * The note is about what a *measurement* can be trusted to mean, so it belongs
+ * with the measuring. Pinned open it was the loudest thing on the panel before
+ * the user had done anything, which made a scene with 1.5 m error read like a
+ * warning rather than a good result.
+ *
+ * @returns {void}
+ */
+function showAccuracyNote() {
+  const note = el('accuracy-note');
+  const slope = state.tool === 'slope' ? SLOPE_UNVALIDATED : '';
+  if ((!state.accuracyNote && !slope) || state.tool === 'off') {
+    note.hidden = true;
+    return;
+  }
+  note.hidden = false;
+  note.innerHTML = [state.accuracyNote, slope].filter(Boolean).join('<br><br>');
+}
+
+/** Render loop. @returns {void} */
+function animate() {
+  requestAnimationFrame(animate);
+  const now = performance.now();
+  const dt = Math.min((now - state.lastFrame) / 1000, 0.1);
+  state.lastFrame = now;
+
+  state.fpsAccum.push(dt);
+  if (state.fpsAccum.length > 45) state.fpsAccum.shift();
+  const mean = state.fpsAccum.reduce((a, b) => a + b, 0) / state.fpsAccum.length;
+  el('fps').textContent = mean > 0 ? (1 / mean).toFixed(0) : '--';
+
+  if (state.mode === 'fly') stepFly(dt);
+  else if (state.orbit.enabled) state.orbit.update();
+
+  if (state.measurements.length) updateLabels();
+  state.renderer.render(state.scene, state.camera);
+}
+
+/**
+ * Add an option for a scene the index does not list, and select it.
+ *
+ * @param {HTMLSelectElement} picker The scene picker.
+ * @param {string} dir Scene directory name.
+ * @returns {void}
+ */
+function listUnindexedScene(picker, dir) {
+  const option = document.createElement('option');
+  option.value = dir;
+  option.textContent = `${dir} (this upload)`;
+  // Before the optgroups, so a freshly generated scene is the first thing in
+  // the list rather than buried under the prepared set.
+  picker.insertBefore(option, picker.firstChild);
+  picker.value = dir;
+}
+
+/**
+ * Populate the scene picker from scenes/index.json.
+ *
+ * @returns {Promise<string>} The directory of the scene to load first.
+ */
+async function populateScenes() {
+  const picker = el('scene');
+  try {
+    // `no-store`, as the platform page already uses for this same file. The
+    // index gains an entry on every upload, and a cached copy is a copy that
+    // does not know about the scene the user just made -- which used to mean
+    // the viewer quietly showed them the first prepared scene instead.
+    const response = await fetch('./scenes/index.json', { cache: 'no-store' });
+    if (response.ok) {
+      const { scenes } = await response.json();
+      // Prepared scenes are grouped away from whatever this server has
+      // generated since it started, so a session's worth of uploads cannot
+      // bury the curated set in the middle of the list. An index with no
+      // `curated` flag anywhere predates it; those stay one flat list.
+      const flagged = scenes.some((entry) => entry.curated);
+      const groups = flagged
+        ? [['Prepared scenes', scenes.filter((e) => e.curated)],
+           ['Generated on this server', scenes.filter((e) => !e.curated)]]
+        : [[null, scenes]];
+      for (const [label, entries] of groups) {
+        if (!entries.length) continue;
+        const parent = label
+          ? picker.appendChild(Object.assign(
+            document.createElement('optgroup'), { label }))
+          : picker;
+        for (const entry of entries) {
+          const option = document.createElement('option');
+          option.value = entry.dir;
+          option.textContent = `${entry.name} (${entry.units})`;
+          parent.appendChild(option);
+        }
+      }
+      // An explicitly requested scene is honoured even when the index does not
+      // list it. Substituting a different one is the worst failure this viewer
+      // has: the terrain, the heights and the units on screen all belong to
+      // some other place, and nothing says so -- it reads as a correct result
+      // for the image the user just uploaded. If the scene genuinely cannot be
+      // loaded, loadScene throws and the error overlay says why, which is the
+      // honest outcome. A scene can be missing from the index because the file
+      // was served from cache, because it was read mid-rewrite, or because the
+      // job that made it never wrote its metadata.
+      const requested = new URLSearchParams(location.search).get('scene');
+      if (requested) {
+        if (scenes.some((entry) => entry.dir === requested)) picker.value = requested;
+        else listUnindexedScene(picker, requested);
+        return requested;
+      }
+      return picker.value || scenes[0]?.dir;
+    }
+  } catch { /* fall through to the URL parameter */ }
+  // No index (a scene generated on the fly by the platform, say). Listing the
+  // requested scene keeps the picker meaningful instead of blank-and-broken.
+  const requested = new URLSearchParams(location.search).get('scene');
+  if (requested) listUnindexedScene(picker, requested);
+  return requested || '';
+}
+
+/**
+ * Load a scene and (re)build everything that depends on it.
+ *
+ * @param {string} dir Scene directory name under scenes/.
+ * @returns {Promise<void>} Resolves once the scene is on screen.
+ */
+async function loadAndShow(dir) {
+  el('loading').hidden = false;
+  el('error').textContent = '';
+  const data = await loadScene(`./scenes/${dir}`);
+  state.data = data;
+
+  state.texture = await new THREE.TextureLoader().loadAsync(data.textureUrl);
+  // Nearest-neighbour magnification keeps the photo pixel grid aligned with
+  // the mesh vertex grid; bilinear magnification would blur the exact
+  // correspondence this viewer is meant to demonstrate.
+  state.texture.magFilter = THREE.NearestFilter;
+  state.texture.minFilter = THREE.LinearMipmapLinearFilter;
+  state.texture.generateMipmaps = true;
+  state.texture.colorSpace = THREE.SRGBColorSpace;
+  state.texture.anisotropy = state.renderer.capabilities.getMaxAnisotropy();
+
+  const { meta } = data;
+  const stats = heightStats(data.heights);
+  // Absolute-elevation scenes carry a large constant offset; everything that
+  // frames the view needs to know where the surface actually is.
+  state.verticalCentre = stats.mean ?? 0;
+  el('dims').textContent = `${meta.width} × ${meta.height}`;
+  el('units').textContent = meta.units_label;
+  el('hmin').textContent = formatHeight(stats.min, meta);
+  el('hmax').textContent = formatHeight(stats.max, meta);
+  const invalid = meta.width * meta.height - stats.validCount;
+  el('invalid-count').textContent = invalid
+    ? `${invalid.toLocaleString()} px (${(100 * invalid / (meta.width * meta.height)).toFixed(1)}%)`
+    : 'none';
+  el('relative-note').hidden = Boolean(meta.is_metric);
+
+  // A new scene invalidates every previous measurement. All THREE of these
+  // have to be cleared: the list, the HTML labels, and the 3-D markers in the
+  // scene graph. Dropping the markers was missed, and because they are drawn
+  // with depthTest off and in world coordinates, a measurement taken on a
+  // 12 m building stayed floating over the next scene loaded -- visible on
+  // any scene whose heights happen to pass through it.
+  state.measurements = [];
+  state.pending = null;
+  el('labels').innerHTML = '';
+  renderMeasurements();
+  drawMarkers();
+  updateReadout();
+
+  // Where the figure came from decides what may be claimed for it. A measured
+  // residual against supplied reference heights and SRTM's a-priori ceiling are
+  // different kinds of number, and one blanket phrase used to describe an SRTM
+  // scene as measured "against the supplied reference" when no reference had
+  // been supplied at all.
+  const context = meta.accuracy_context;
+  if (context && context.rmse != null) {
+    const measured = !/ceiling/i.test(context.source || '');
+    state.accuracyNote = measured
+      // Scene-level and point-level error are different quantities. A building
+      // in a well-correlated area may be far better than this figure and one
+      // under canopy far worse, so the wording must not read as a per-point
+      // tolerance.
+      ? `Whole-scene error: <b>RMSE ${context.rmse.toFixed(2)} m</b> measured `
+        + 'against the supplied reference heights, averaged over every pixel. '
+        + '<b>It is not a tolerance for any single measurement</b> — individual '
+        + 'points may be considerably better or worse than the scene average.'
+      : `Accuracy ceiling: <b>${context.rmse.toFixed(2)} m</b>. Scale was fitted `
+        + 'against SRTM, whose own vertical accuracy is about that, so nothing '
+        + 'here is better however small the fit residual looks. <b>This is a '
+        + 'ceiling, not a measured residual</b>, and no reference heights were '
+        + 'supplied to check it against.';
+  } else if (meta.is_metric) {
+    state.accuracyNote = 'No accuracy estimate for this scene — no reference '
+      + 'heights were supplied, so individual measurements carry unknown error.';
+  } else {
+    state.accuracyNote = null;
+  }
+  showAccuracyNote();
+  // "not true scale" only means something when there is a true scale.
+  el('exag-note').dataset.metric = String(Boolean(meta.is_metric));
+
+  // Per-scene opening exaggeration. Set before the mesh is built so the scene
+  // is drawn once, at the scale it will be shown at, and before the note is
+  // written so the displayed value and the caveat agree from the first frame.
+  state.defaultExaggeration = defaultExaggeration(
+    meta, (stats.max ?? 0) - (stats.min ?? 0));
+  state.exaggeration = state.defaultExaggeration;
+  el('exag').value = String(state.exaggeration);
+  updateExaggerationNote();
+
+  rebuildMesh();
+  resetView();
+  el('loading').hidden = true;
+}
+
+/**
+ * Restate the current vertical scale, wherever it was set from.
+ *
+ * Shared by the slider and by scene loading, which is the point: a scene that
+ * opens at its own default must say so in exactly the words a hand-dragged
+ * slider would use. An earlier version updated this text only on `input`, so a
+ * scene opening above 1.0x would have shown the caveat as hidden and the value
+ * as stale -- an exaggerated view presenting itself as true scale.
+ *
+ * @returns {void}
+ */
+function updateExaggerationNote() {
+  const value = state.exaggeration.toFixed(1);
+  el('exag-value').textContent = `${value}×`;
+  const exaggerated = Math.abs(state.exaggeration - 1) > 1e-6;
+  el('exag-note').hidden = !exaggerated;
+  if (!exaggerated) return;
+  const metric = el('exag-note').dataset.metric !== 'false';
+  // Said only while the scene is still at the default it opened with: it
+  // explains a number the user did not choose, and stops being true the
+  // moment they move the slider.
+  const atDefault = Math.abs(state.exaggeration - state.defaultExaggeration) < 1e-6
+    && Math.abs(state.defaultExaggeration - 1) > 1e-6;
+  const opened = atDefault
+    ? ' This scene <b>opens</b> at that scale because its relief is small next'
+      + ' to its width; drag the slider to 1.0× for true scale.'
+    : '';
+  el('exag-note').innerHTML = (metric
+    ? `Exaggerated view — vertical scale is <b>${value}×</b>, `
+      + 'not true scale. Heights shown are still true values.'
+    : `Vertical scale <b>${value}×</b> of an arbitrary unit. `
+      + 'These values are unitless, so no setting is "true scale".') + opened;
+}
+
+/** Wire up the DOM controls. @returns {void} */
+function bindUI() {
+  el('scene').addEventListener('change', (e) => {
+    loadAndShow(e.target.value).catch(showError);
+  });
+  el('mode-orbit').addEventListener('click', () => setMode('orbit'));
+  el('mode-fly').addEventListener('click', () => {
+    setMode('fly');
+    state.fly.lock();
+  });
+  el('exag').addEventListener('input', (e) => {
+    state.exaggeration = parseFloat(e.target.value);
+    updateExaggerationNote();
+    // Height-ramp shading colours by height, so it must be rebuilt; the
+    // textured and wireframe paths only need the vertices moved.
+    if (state.shading === 'height') rebuildMesh();
+    else applyExaggerationInPlace();
+  });
+  el('res').addEventListener('change', (e) => {
+    state.resolution = parseInt(e.target.value, 10);
+    rebuildMesh();
+  });
+  el('invalid').addEventListener('change', (e) => {
+    state.invalidPolicy = e.target.value;
+    rebuildMesh();
+  });
+  el('shading').addEventListener('change', (e) => {
+    state.shading = e.target.value;
+    rebuildMesh();
+  });
+
+  for (const tool of ['off', 'height', 'slope']) {
+    el(`tool-${tool}`).addEventListener('click', () => setTool(tool));
+  }
+  el('measure-clear').addEventListener('click', () => {
+    state.measurements = [];
+    state.pending = null;
+    el('labels').innerHTML = '';
+    drawMarkers();
+    renderMeasurements();
+    updateReadout();
+  });
+  state.renderer.domElement.addEventListener('pointerdown', onMeasureClick);
+
+  window.addEventListener('keydown', (e) => {
+    state.keys.add(e.code);
+    if (e.code === 'KeyR') resetView();
+    if (e.code === 'KeyH') setTool(state.tool === 'height' ? 'off' : 'height');
+    if (e.code === 'KeyG') setTool(state.tool === 'slope' ? 'off' : 'slope');
+    if (e.code === 'Escape' && state.pending) {
+      state.pending = null;
+      drawMarkers();
+      updateReadout();
+    }
+    if (e.code === 'KeyF') {
+      const next = state.mode === 'fly' ? 'orbit' : 'fly';
+      setMode(next);
+      if (next === 'fly') state.fly.lock();
+    }
+  });
+  window.addEventListener('keyup', (e) => state.keys.delete(e.code));
+  window.addEventListener('resize', () => {
+    state.camera.aspect = window.innerWidth / window.innerHeight;
+    state.camera.updateProjectionMatrix();
+    state.renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+}
+
+/**
+ * Show a load failure instead of an empty black screen.
+ *
+ * @param {Error} error The failure.
+ * @returns {void}
+ */
+function showError(error) {
+  el('loading').hidden = false;
+  el('error').textContent = `${error.message}\n\n`
+    + 'Serve this directory over HTTP (file:// will not work):\n'
+    + '  python -m http.server 8000 --directory src/stage3_render\n'
+    + 'then open http://localhost:8000/';
+  console.error(error);
+}
+
+/** Entry point. @returns {Promise<void>} Resolves once the first scene renders. */
+async function main() {
+  const canvas = el('view');
+  state.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  state.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  state.renderer.setSize(window.innerWidth, window.innerHeight);
+  state.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  state.scene = new THREE.Scene();
+  state.scene.background = new THREE.Color(0x0f1216);
+  state.scene.add(new THREE.HemisphereLight(0xdfefff, 0x20262e, 2.0));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+  sun.position.set(-1, 2, 1.2);
+  state.scene.add(sun);
+
+  state.camera = new THREE.PerspectiveCamera(
+    55, window.innerWidth / window.innerHeight, 0.5, 200000);
+  state.orbit = new OrbitControls(state.camera, canvas);
+  state.orbit.enableDamping = true;
+  state.orbit.dampingFactor = 0.08;
+  state.raycaster = new THREE.Raycaster();
+  state.pointer = new THREE.Vector2();
+  state.fly = new PointerLockControls(state.camera, canvas);
+  // The way out has to be on screen while the cursor is captured, not only in
+  // the controls list: a trapped pointer is the moment someone panics.
+  state.fly.addEventListener('lock', () => {
+    el('fly-hint').textContent = 'Flying — press Esc to release the mouse.';
+  });
+  state.fly.addEventListener('unlock', () => {
+    if (state.mode === 'fly') el('fly-hint').textContent = 'Click the scene to resume flying.';
+  });
+
+  bindUI();
+  // Exposed for the headless harness, which measures FPS and verifies that the
+  // texture lines up with the mesh.
+  window.__viewer = state;
+
+  // Lazily exposed so the headless harness can verify texture alignment
+  // without the viewer paying for it on every load.
+  window.__alignmentCheck = async (size, maxShift) => {
+    const { runAlignmentCheck } = await import('./alignment-check.js');
+    return runAlignmentCheck(state, size, maxShift);
+  };
+
+  const dir = await populateScenes();
+  if (!dir) throw new Error('No scenes found. Export one with tools/export_for_viewer.py.');
+  await loadAndShow(dir);
+  animate();
+}
+
+main().catch(showError);

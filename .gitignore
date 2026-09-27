@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# macOS
+.DS_Store
+
+# Model cache (Depth Anything V2 checkpoints land in the HF cache by default;
+# this catches the case where HF_HOME is pointed inside the repo)
+.hf_cache/
+
+# Stage 1 artifacts are reproducible from the inputs; see outputs/.gitignore
+
+# Third-party research code checked out for verification (RDAH-Net). Cloned,
+# not vendored: it has its own venv and ~200MB of downloaded checkpoints.
+external/
+
+# GAMUS-derived ground truth. The RGB PNGs in sample_data/ are committed as
+# test imagery; the float32 nDSM and label arrays are large and regenerable
+# from the source .h5 with tools/gamus_convert.py.
+sample_data/*_ndsm.npy
+sample_data/*_labels.npy
+
+# Stage 3 viewer scene payloads: ~6 MB per scene (float32 heights + texture),
+# regenerable from a Tier C output with tools/export_for_viewer.py.
+src/stage3_render/scenes/*/height.bin
+src/stage3_render/scenes/*/texture.png
+# Downloadable DSMs are a cache: regenerated from height.bin on request.
+src/stage3_render/scenes/*/dsm.tif
+
+# Pre-generated demo scenes (demo_data/). ~87 MB of float32 heights and
+# textures, produced by run_webapp.py --work-dir demo_data and regenerable
+# from the same inputs. The scene.json metadata is small but meaningless
+# without its payload, so the whole tree is ignored.
+demo_data/

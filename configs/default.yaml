@@ -1,0 +1,53 @@
+# Stage 1 default configuration.
+#
+# Every key here is also a CLI flag, and the CLI wins. Boolean keys have flags
+# in both directions (e.g. --align-tiles / --no-align-tiles), so any value set
+# here can be overridden either way from the command line. Keys omitted from
+# this file fall back to the dataclass defaults in src/stage1_depth/config.py.
+# Unknown keys are an error rather than being ignored, so a typo fails fast.
+
+# --- Model -------------------------------------------------------------------
+# "large" is the submission default (best structural detail, per
+# docs/PROJECT_CONTEXT.md section 4). Use "small" for fast local iteration.
+model_size: large
+# model_id: depth-anything/Depth-Anything-V2-Large-hf   # set only to pin a fork
+#                                                       # or a local snapshot
+
+# --- Tiling ------------------------------------------------------------------
+# Images larger than max_tile_size in either dimension are processed as
+# overlapping tiles and blended back together with a feathered ramp.
+max_tile_size: 1024
+overlap: 128
+feather: cosine        # cosine | linear
+# Bring tiles into a common value frame before blending, by solving one
+# additive offset per tile across all overlaps at once. No scale is fitted: a
+# scale is not identifiable from real overlaps, and fitting one used to invert
+# whole tiles. Measured gains in correlation against SRTM: Zermatt +26%,
+# Pune +188%, Madrid +58%. See PROJECT_CONTEXT §4.7.
+align_tiles: true
+
+# --- Compute -----------------------------------------------------------------
+device: auto           # auto | cuda | mps | cpu
+allow_mps: true        # may "auto" pick Apple Metal
+half_precision: false  # honoured on CUDA only
+# Largest share of detected available RAM one image's working set may claim
+# before Stage 1 refuses it with an explanation instead of being OOM-killed.
+memory_safety_fraction: 0.6
+
+# --- Input handling ----------------------------------------------------------
+# Percentile clip used to render non-8-bit rasters (e.g. 16-bit satellite
+# GeoTIFFs) into the 0-255 range the model's preprocessor expects.
+stretch_percentiles: [2.0, 98.0]
+recursive: false
+extensions: [".png", ".jpg", ".jpeg", ".tif", ".tiff"]
+
+# --- Outputs -----------------------------------------------------------------
+save_npy: true         # full-precision relative depth; the real deliverable
+save_colormap: true    # preview PNG, per-image normalised, display only
+save_geotiff: true     # only written when the input carried a CRS
+save_metadata: true    # reproducibility sidecar; leave this on
+colormap: viridis      # viridis | turbo
+overwrite: true
+
+# --- Logging -----------------------------------------------------------------
+log_level: INFO        # DEBUG logs every tile individually

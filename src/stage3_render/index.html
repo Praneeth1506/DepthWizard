@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terrain Viewer — Stage 3</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: rgba(20,24,30,0.92); --line: #2b333d;
+    --text: #e8edf3; --muted: #93a1b0; --accent: #5ac8fa; --warn: #ffb020;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.45 ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif; }
+  #view { position: fixed; inset: 0; display: block; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(8px); }
+  /* Leave room for the help panel below, or the two overlap in a short
+     viewport such as the platform's embedded iframe. */
+  #controls { top: 12px; left: 12px; width: 268px; max-height: calc(100% - 230px);
+    overflow-y: auto; }
+  #hud { top: 12px; right: 12px; width: 232px; }
+  #help { bottom: 12px; left: 12px; width: 268px; }
+  h1 { font-size: 14px; margin: 0 0 10px; letter-spacing: .02em; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .09em;
+    color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
+  label { display: block; margin: 9px 0 3px; color: var(--muted); font-size: 12px; }
+  select, input[type=range] { width: 100%; }
+  select { background: #161b22; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 7px; }
+  .row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0;
+    font-variant-numeric: tabular-nums; }
+  .row span:last-child { color: var(--text); }
+  .row span:first-child { color: var(--muted); }
+  .value { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .modes { display: flex; gap: 6px; margin-top: 4px; }
+  .modes button { flex: 1; background: #161b22; color: var(--text);
+    border: 1px solid var(--line); border-radius: 6px; padding: 7px 4px;
+    cursor: pointer; font-size: 12px; }
+  .modes button[aria-pressed="true"] { background: var(--accent); color: #06121b;
+    border-color: var(--accent); font-weight: 600; }
+  kbd { background: #161b22; border: 1px solid var(--line); border-bottom-width: 2px;
+    border-radius: 4px; padding: 1px 5px; font: 11px ui-monospace, monospace; }
+  .note { color: var(--warn); font-size: 11px; margin-top: 8px; line-height: 1.4; }
+  .muted { color: var(--muted); font-size: 11px; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center;
+    background: var(--bg); z-index: 20; text-align: center; }
+  /* An explicit display rule beats the UA stylesheet's [hidden]{display:none},
+     so the overlay needs its own hidden rule or it never goes away. */
+  #loading[hidden], [hidden] { display: none !important; }
+  #error { color: #ff6b6b; max-width: 620px; white-space: pre-wrap; text-align: left;
+    font: 12px ui-monospace, monospace; }
+  #labels { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+  .m-label { position: absolute; transform: translate(-50%, -50%);
+    background: rgba(12,16,22,.92); border: 1px solid var(--accent); color: var(--text);
+    border-radius: 7px; padding: 3px 8px; font-size: 12px; font-weight: 600;
+    white-space: nowrap; font-variant-numeric: tabular-nums;
+    align-items: center; gap: 7px; }
+  /* The measurement itself. Given the size and the full weight, because it is
+     the only thing on the label anyone is trying to read. */
+  .m-label .m-val { font-size: 13px; font-weight: 600; letter-spacing: .01em; }
+  /* Its serial number, for matching a label to its row in the side panel when
+     several are on screen. Deliberately demoted out of the reading line: a
+     dimmer, smaller glyph in a circle, so it registers as a marker and not as
+     part of the value beside it. Proportional digits on purpose -- a single
+     tabular digit in a circle sits off-centre. */
+  .m-label .m-idx { flex: none; width: 16px; height: 16px; border-radius: 50%;
+    background: rgba(232,237,243,.13); color: var(--muted); font-size: 9.5px;
+    font-weight: 700; display: grid; place-items: center;
+    font-variant-numeric: normal; }
+  .m-label .m-idx[hidden] { display: none; }
+  .m-label.warn { border-color: var(--warn); color: #ffd88a; }
+  .m-label.warn .m-idx { background: rgba(255,176,32,.18); color: #d9a253; }
+  .readout { background: #0f1419; border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 10px; margin-top: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .readout.warn { border-color: var(--warn); color: #ffd88a; background: rgba(255,176,32,.08); }
+  .m-item { display: flex; justify-content: space-between; gap: 8px; align-items: baseline;
+    padding: 6px 8px; margin-top: 6px; background: #0f1419; border: 1px solid var(--line);
+    border-radius: 7px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .m-item b { color: var(--accent); }
+  .m-item .idx { color: var(--muted); }
+  .m-item.warn { border-color: var(--warn); }
+  .m-item.warn b { color: var(--warn); }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 7px; padding: 6px 10px; margin-top: 8px; cursor: pointer; font-size: 12px; }
+  .measure-help { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="labels" aria-hidden="true"></div>
+
+<div id="loading"><div>
+  <div style="font-size:15px;margin-bottom:8px">Loading terrain…</div>
+  <div id="error" class="muted"></div>
+</div></div>
+
+<div id="controls" class="panel">
+  <h1>Terrain Viewer</h1>
+  <label for="scene">Scene</label>
+  <select id="scene"></select>
+
+  <h2>Navigation</h2>
+  <div class="modes">
+    <button id="mode-orbit" aria-pressed="true">Orbit</button>
+    <button id="mode-fly" aria-pressed="false">First-person</button>
+  </div>
+
+  <h2>Vertical exaggeration</h2>
+  <input id="exag" type="range" min="0.2" max="12" step="0.1" value="1">
+  <div class="row"><span>Current</span><span class="value" id="exag-value">1.0&times;</span></div>
+  <div id="exag-note" class="note" hidden>
+    Exaggerated view — vertical scale is <b><span id="exag-note-value"></span></b>,
+    not true scale. Heights shown are still true values.
+  </div>
+
+  <h2>Measure</h2>
+  <div class="modes">
+    <button id="tool-off" aria-pressed="true">Off</button>
+    <button id="tool-height" aria-pressed="false">Height</button>
+    <button id="tool-slope" aria-pressed="false">Slope</button>
+  </div>
+  <div id="tool-hint" class="muted" style="margin-top:6px">
+    Pick a tool, then click two points on the terrain.
+  </div>
+  <div id="measure-readout" class="readout" hidden></div>
+  <div id="measure-list"></div>
+  <button id="measure-clear" class="ghost" hidden>Clear measurements</button>
+  <div id="accuracy-note" class="note" hidden></div>
+
+  <h2>Mesh</h2>
+  <label for="res">Resolution (vertices per axis)</label>
+  <select id="res">
+    <option value="128">128 — 16k verts</option>
+    <option value="256">256 — 65k verts</option>
+    <option value="512" selected>512 — 262k verts</option>
+    <option value="1024">1024 — 1.05M verts (full raster)</option>
+  </select>
+  <label for="invalid">Invalid / no-data pixels</label>
+  <select id="invalid">
+    <option value="hole" selected>Hole — show as missing</option>
+    <option value="flat">Flat — close at ground level</option>
+    <option value="interpolate">Interpolate — fill from neighbours</option>
+  </select>
+  <label for="shading">Surface</label>
+  <select id="shading">
+    <option value="texture" selected>Photo texture</option>
+    <option value="height">Height colour ramp</option>
+    <option value="wireframe">Wireframe</option>
+  </select>
+</div>
+
+<div id="hud" class="panel">
+  <h2 style="margin-top:0">Performance</h2>
+  <div class="row"><span>FPS</span><span class="value" id="fps">--</span></div>
+  <div class="row"><span>Vertices</span><span id="verts">--</span></div>
+  <div class="row"><span>Triangles</span><span id="tris">--</span></div>
+  <h2>Scene</h2>
+  <div class="row"><span>Raster</span><span id="dims">--</span></div>
+  <div class="row"><span>Units</span><span id="units">--</span></div>
+  <div class="row"><span>Min height</span><span id="hmin">--</span></div>
+  <div class="row"><span>Max height</span><span id="hmax">--</span></div>
+  <div class="row"><span>No-data</span><span id="invalid-count">--</span></div>
+  <div id="relative-note" class="note" hidden>
+    This scene is <b>relative depth</b>: values are unitless and have no
+    real-world scale. Nothing here is a metric measurement &mdash; and because the
+    units are arbitrary, <b>1.0&times; is not "true scale" here</b>, it is simply
+    one unit of depth per pixel. Adjust the exaggeration freely for legibility.
+  </div>
+</div>
+
+<div id="help" class="panel">
+  <h2 style="margin-top:0">Controls</h2>
+  <div id="help-orbit">
+    <div class="row"><span>Rotate</span><span>drag</span></div>
+    <div class="row"><span>Pan</span><span>right-drag / two-finger</span></div>
+    <div class="row"><span>Zoom</span><span>scroll</span></div>
+  </div>
+  <div id="help-fly" hidden>
+    <div class="row"><span>Look</span><span>move mouse</span></div>
+    <div class="row"><span>Move</span><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span></div>
+    <div class="row"><span>Up / down</span><span><kbd>Space</kbd><kbd>Shift</kbd></span></div>
+    <div class="row"><span>Faster</span><span>hold <kbd>Ctrl</kbd></span></div>
+    <div class="row"><span>Release mouse</span><span><kbd>Esc</kbd></span></div>
+    <div class="muted" id="fly-hint">Click the scene to start flying.</div>
+  </div>
+  <div id="help-measure" class="measure-help" hidden>
+    <div class="row"><span>Measure</span><span>click base, then top</span></div>
+    <div class="row"><span>Undo point</span><span><kbd>Esc</kbd></span></div>
+  </div>
+  <div class="muted" style="margin-top:8px">
+    <kbd>R</kbd> reset view &nbsp;·&nbsp; <kbd>F</kbd> first-person
+    &nbsp;·&nbsp; <kbd>H</kbd> height &nbsp;·&nbsp; <kbd>G</kbd> slope
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/addons/"
+} }
+</script>
+<!-- The ?v= is a one-time cache break. Browsers were served this file with no
+     Cache-Control at all, so they applied heuristic freshness and kept serving
+     a stale copy for hours without asking the server -- which meant a fix to
+     the viewer could not reach the browser that needed it. The server now sends
+     "Cache-Control: no-cache" (see webapp/app.py RevalidatedStaticFiles), so
+     every later change is picked up on the next revalidation and this token
+     does not need bumping again. It is here to get browsers that cached the
+     old file before that header existed onto the current one. -->
+<script type="module" src="./js/viewer.js?v=20260925"></script>
+</body>
+</html>

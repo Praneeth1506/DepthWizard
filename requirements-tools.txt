@@ -1,0 +1,8 @@
+# Dependencies for scripts in tools/ only. Deliberately NOT in
+# requirements.txt: Stage 1 itself never reads HDF5, and a teammate who only
+# wants to run the pipeline should not have to install an HDF5 stack.
+#
+#   ./.venv/bin/pip install -r requirements-tools.txt
+#
+# Needed by tools/gamus_convert.py (GAMUS ships as HDF5).
+h5py==3.16.0

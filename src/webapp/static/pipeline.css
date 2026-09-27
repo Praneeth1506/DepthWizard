@@ -1,0 +1,97 @@
+/* The "show the pipeline" view.
+ *
+ * Kept in its own file rather than added to styles.css: the platform page and
+ * the viewer are demo-critical and already styled, and nothing here should be
+ * able to reach them. Base tokens and the card/banner/muted classes come from
+ * styles.css, which this file only adds to.
+ */
+
+.scene-name { color: var(--accent); font-weight: 500; }
+.nav-links { margin: 10px 0 0; display: flex; gap: 16px; font-size: 13px; }
+
+/* One numbered step: the picture on the left, what it means on the right. */
+.stage-step { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px; align-items: start; }
+.stage-step > .stage-figure { min-width: 0; }
+.stage-step > .stage-body { min-width: 0; }
+
+.stage-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.stage-num { flex: none; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--accent); color: #06121b; font-weight: 700; font-size: 13px;
+  display: grid; place-items: center; }
+.stage-title { font-size: 15px; margin: 0; font-weight: 600; }
+.stage-sub { color: var(--muted); font-size: 12px; margin: 2px 0 0; }
+
+/* Checkerboard behind the image so a masked, transparent or very dark scene
+   still reads as a picture rather than as a hole in the page. Height is capped
+   rather than filling the column: a 2500 px square scene otherwise made each
+   step half a screen tall on its own, with the caption beside it floating in a
+   field of empty space. */
+.stage-figure img { display: block; width: auto; max-width: 100%; max-height: 420px;
+  height: auto; border-radius: 9px;
+  border: 1px solid var(--line); background:
+    repeating-conic-gradient(#171c23 0% 25%, #12161c 0% 50%) 50% / 18px 18px; }
+.stage-figure figcaption { margin-top: 8px; }
+
+.stage-caption { font-size: 13px; margin: 0 0 12px; }
+.stage-caption b { color: var(--accent); font-weight: 600; }
+
+/* The value range under each image. Two colourised maps look identical; this
+   is the only place the difference between them is visible, so it is typeset
+   as a headline rather than as a footnote. */
+.range { background: #0f1419; border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  border-radius: 8px; padding: 10px 12px; }
+.range-label { font-size: 11px; text-transform: uppercase; letter-spacing: .07em;
+  color: var(--muted); margin: 0 0 4px; }
+.range-value { font-size: 15px; font-variant-numeric: tabular-nums; margin: 0;
+  font-weight: 600; }
+.range-value .unit { color: var(--muted); font-weight: 400; font-size: 13px; }
+.range-value .unit.warn { color: var(--warn); }
+
+/* Colour scale bar, built from the same lookup table the PNG was drawn with. */
+.scalebar { margin-top: 9px; }
+.scalebar-ramp { height: 10px; border-radius: 4px; border: 1px solid var(--line); }
+.scalebar-ends { display: flex; justify-content: space-between; margin-top: 3px;
+  font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.stage-missing { color: var(--muted); font-size: 13px; background: #0f1419;
+  border: 1px dashed var(--line); border-radius: 9px; padding: 22px 14px;
+  text-align: center; }
+
+/* Cards hung off a step rather than sitting between steps, so the calibration
+   route and the accuracy figure read as properties of Stage 2. */
+.attached { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.attached h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+  color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+.path-label { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+.path-label.gcp { color: var(--good); }
+.path-label.srtm { color: var(--warn); }
+.path-label.none { color: var(--muted); }
+.caveats { margin: 10px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--muted); }
+.caveats li { margin-top: 6px; }
+.caveats b { color: var(--text); font-weight: 600; }
+
+.accuracy-headline { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+.accuracy-headline.measured { color: var(--good); }
+.accuracy-headline.ceiling { color: var(--warn); }
+.accuracy-headline.none { color: var(--muted); }
+
+@media (max-width: 760px) {
+  .stage-step { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Embedded under the 3D view on the platform's result panel. The page chrome
+   and the fourth step's own viewer are dropped there: the scene is already on
+   screen above, and a second WebGL context for the same terrain is waste the
+   demo machine does not need to spend. */
+body.embedded { background: transparent; }
+body.embedded main { max-width: none; padding: 0; gap: 14px; }
+body.embedded #page-header { display: none; }
+
+/* The fourth step gets the full width. The viewer draws three fixed panels of
+   its own, and in half a column they overlap each other -- it looked broken in
+   exactly the place that is meant to show the thing working. */
+.stage-step.stage-viewer { grid-template-columns: minmax(0, 1fr); }
+.stage-step.stage-viewer .stage-figure { order: 2; }
+.stage-step.stage-viewer .stage-body { order: 1; }
+.stage-step.stage-viewer iframe { height: 560px; }

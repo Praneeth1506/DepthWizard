@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0",
+  "created_utc": "2026-09-23T10:52:08.262085+00:00",
+  "name": "PHL_6150_tierc",
+  "width": 1024,
+  "height": 1024,
+  "units": "metres",
+  "units_label": "m",
+  "is_metric": true,
+  "height_file": "height.bin",
+  "height_dtype": "float32-le",
+  "texture_file": "texture.png",
+  "statistics": {
+    "min": -0.23992207646369934,
+    "max": 5.031297206878662,
+    "mean": 1.3249993324279785,
+    "valid_pixels": 1048576,
+    "invalid_pixels": 0
+  },
+  "masking": {
+    "applied": true,
+    "rule": {
+      "fill_values": [
+        -5.0
+      ],
+      "mask_tile_min_if_fraction_above": 0.02,
+      "floor_must_be_negative": true,
+      "exclude_unlabeled": true,
+      "mask_negative": false,
+      "exclude_tile_if_masked_fraction_above": 0.2,
+      "min_valid_pixels": 10000
+    },
+    "pixels_masked_to_nan": 0,
+    "note": "Masked fill (e.g. the DC -5.000 value) is stored as NaN so the renderer can show it as absent. It must never be drawn at its raw value, which would look like a real depression."
+  },
+  "label_coverage": {
+    "1": 228275,
+    "2": 343147,
+    "3": 238311,
+    "5": 145380,
+    "6": 93463
+  },
+  "source": {
+    "height": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/tierc_heights/PHL_6150_tierc.npy",
+    "texture": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/val_rgb/PHL_6150.png",
+    "labels": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/tierc_heights/PHL_6150_labels.npy"
+  },
+  "provenance": {}
+}

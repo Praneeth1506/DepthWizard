@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terrain Reconstruction Platform</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header>
+  <h1>Single-View RGB &rarr; 3D Elevation</h1>
+  <p class="sub">Upload imagery &middot; view reconstructed terrain &middot; validate against reference heights</p>
+</header>
+
+<main>
+  <!-- ---------------------------------------------------------------- IDLE -->
+  <section id="panel-upload" class="card">
+    <h2>1 &middot; Upload imagery</h2>
+    <div id="drop" class="drop" tabindex="0" role="button"
+         aria-label="Choose an image or drop one here">
+      <div class="drop-icon">&#8679;</div>
+      <div><b>Drop an image here</b> or <span class="link">browse</span></div>
+      <div class="muted" id="formats">PNG, JPEG, or GeoTIFF</div>
+      <div id="chosen" class="chosen" hidden></div>
+    </div>
+    <input id="file" type="file" accept=".png,.jpg,.jpeg,.tif,.tiff" hidden>
+
+    <details class="advanced">
+      <summary>Reference heights <span class="pill">optional &mdash; needed for metric output</span></summary>
+      <p class="muted">
+        A single-band height raster (GeoTIFF or <code>.npy</code>) on the same pixel
+        grid. Supplying one lets the pipeline fit real-world scale from ground
+        control points, and unlocks the accuracy comparison in step&nbsp;3.
+        <b>Without it the result is a relative surface with no metric meaning.</b>
+      </p>
+      <input id="reference" type="file" accept=".tif,.tiff,.npy">
+      <div id="reference-chosen" class="chosen" hidden></div>
+    </details>
+
+    <details class="advanced">
+      <summary>Processing options</summary>
+      <div class="grid">
+        <label>Depth model
+          <select id="model_size">
+            <option value="large" selected>Large — best detail</option>
+            <option value="base">Base</option>
+            <option value="small">Small — fastest</option>
+          </select>
+        </label>
+        <label>Max tile size
+          <select id="max_tile_size">
+            <option value="1024" selected>1024 px</option>
+            <option value="512">512 px</option>
+            <option value="768">768 px</option>
+          </select>
+        </label>
+        <label>Ground control points
+          <select id="anchor_count">
+            <option value="10">10</option>
+            <option value="25" selected>25 — recommended</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </label>
+        <label>Anchor layout
+          <select id="anchor_strategy">
+            <option value="stratified" selected>Stratified</option>
+            <option value="grid">Grid</option>
+            <option value="random">Random</option>
+          </select>
+        </label>
+        <label>Ground sample distance
+          <input id="pixel_size_m" type="number" step="0.01" min="0"
+                 placeholder="metres per pixel — optional">
+          <span class="muted">Only needed for imagery with no georeferencing.
+            Slope is reported in degrees, which needs a horizontal distance,
+            so without this the slope tool stays disabled. GAMUS tiles are
+            0.33. A GeoTIFF states its own and ignores this.</span>
+        </label>
+      </div>
+    </details>
+
+    <button id="go" class="primary" disabled>Reconstruct terrain</button>
+    <p class="muted" id="limits"></p>
+  </section>
+
+  <!-- ------------------------------------------------------ SAMPLE SCENES -->
+  <section id="panel-gallery" class="card" hidden>
+    <div id="gallery-prepared">
+      <h2>Or open a prepared scene</h2>
+      <p class="muted">Already reconstructed &mdash; these open straight in the
+        viewer with no processing. Good for a first look at what the output is.</p>
+      <ul id="gallery" class="gallery"></ul>
+    </div>
+    <div id="gallery-session" hidden>
+      <h3 class="subhead">Generated on this server
+        <span class="tag" id="session-count"></span></h3>
+      <p class="muted">Output of uploads made since the server started, kept
+        separate from the prepared set above.</p>
+      <ul id="gallery-uploads" class="gallery session"></ul>
+      <p class="muted">Clear them with
+        <code class="mono">python tools/reset_gallery.py --work-dir demo_data</code>
+        (add <code class="mono">--dry-run</code> to see what it would remove).</p>
+    </div>
+  </section>
+
+  <!-- ---------------------------------------------------------- PROCESSING -->
+  <section id="panel-progress" class="card" hidden>
+    <h2>2 &middot; Processing <span class="spinner" aria-hidden="true"></span></h2>
+    <div class="row"><span id="progress-file" class="mono"></span>
+      <span id="queue" class="pill" hidden></span></div>
+    <div class="bar"><div id="bar-fill"></div></div>
+    <p id="progress-step" class="step">Starting…</p>
+    <ol id="steps" class="steps">
+      <li data-step="inspecting">Inspect image &amp; georeferencing</li>
+      <li data-step="stage1_depth">Stage 1 — relative depth</li>
+      <li data-step="stage2_calibration">Stage 2 — calibration</li>
+      <li data-step="scene_export">Build 3D scene</li>
+      <li data-step="validation">Validate against reference</li>
+    </ol>
+    <button id="cancel" class="secondary">Cancel</button>
+  </section>
+
+  <!-- --------------------------------------------------------------- ERROR -->
+  <section id="panel-error" class="card error" hidden>
+    <h2>Could not process that file</h2>
+    <p id="error-message"></p>
+    <p id="error-remedy" class="remedy"></p>
+    <details id="error-detail-wrap" hidden>
+      <summary>Technical detail</summary>
+      <pre id="error-detail" class="mono"></pre>
+    </details>
+    <button id="retry" class="primary">Try another file</button>
+  </section>
+
+  <!-- --------------------------------------------------------------- READY -->
+  <section id="panel-result" hidden>
+    <div class="card">
+      <h2>3 &middot; Reconstructed terrain</h2>
+      <div id="units-banner" class="banner" hidden></div>
+      <div class="viewer-wrap"><iframe id="viewer" title="3D terrain viewer"></iframe></div>
+      <div class="row wrap" id="facts"></div>
+      <div id="download-card" class="download" hidden>
+        <div>
+          <a id="download-dsm" class="primary download-button" download>
+            Download DSM &#8595;</a>
+          <span id="download-format" class="pill"></span>
+        </div>
+        <p class="muted" id="download-note"></p>
+      </div>
+      <a id="open-full" class="secondary" target="_blank" rel="noopener">Open viewer full screen &#8599;</a>
+      <button id="another" class="secondary">Reconstruct another image</button>
+    </div>
+
+    <!-- The stages that produced the surface above. Collapsed by default: the
+         download button and the calibration figures are what the demo reaches
+         for, and this panel is long enough to push them off the screen. It is
+         opened deliberately, when explaining the pipeline. -->
+    <details class="card" id="pipeline-card">
+      <summary><b>See the pipeline &mdash; input, depth, calibrated heights</b>
+        <span class="pill">the two steps between the photo and the terrain</span></summary>
+      <div class="viewer-wrap" style="margin-top:14px">
+        <iframe id="pipeline-frame" title="Pipeline stages for this scene"
+                style="height:0"></iframe>
+      </div>
+      <p class="muted"><a id="pipeline-full" class="link" target="_blank"
+         rel="noopener">Open this on its own page &#8599;</a></p>
+    </details>
+
+    <div class="card" id="calibration-card">
+      <h2>Calibration</h2>
+      <div id="calibration"></div>
+    </div>
+
+    <div class="card" id="validation-card">
+      <h2>Height validation</h2>
+      <div id="validation"></div>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

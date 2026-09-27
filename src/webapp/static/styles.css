@@ -1,0 +1,125 @@
+:root {
+  --bg:#0f1216; --card:#161b22; --line:#2b333d; --text:#e8edf3; --muted:#93a1b0;
+  --accent:#5ac8fa; --good:#3ddc97; --warn:#ffb020; --bad:#ff6b6b;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:14px/1.5 ui-sans-serif,-apple-system,"Segoe UI",system-ui,sans-serif}
+header{padding:22px 24px 10px;max-width:1080px;margin:0 auto}
+h1{font-size:19px;margin:0}
+h2{font-size:14px;margin:0 0 14px;letter-spacing:.02em}
+.sub{color:var(--muted);margin:5px 0 0;font-size:13px}
+main{max-width:1080px;margin:0 auto;padding:12px 24px 60px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.muted{color:var(--muted);font-size:12.5px}
+.mono{font-family:ui-monospace,SFMono-Regular,monospace;font-size:12px}
+.link{color:var(--accent);text-decoration:underline}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:30px 20px;text-align:center;
+  cursor:pointer;transition:border-color .15s,background .15s}
+.drop:hover,.drop:focus,.drop.over{border-color:var(--accent);background:rgba(90,200,250,.06);outline:none}
+.drop-icon{font-size:26px;color:var(--accent);margin-bottom:6px}
+.chosen{margin-top:10px;color:var(--good);font-size:13px}
+button{font:inherit;border-radius:8px;padding:10px 16px;cursor:pointer;border:1px solid var(--line)}
+.primary{background:var(--accent);color:#06121b;border:none;font-weight:600;margin-top:14px}
+.primary:disabled{background:#2b333d;color:var(--muted);cursor:not-allowed}
+.secondary{background:transparent;color:var(--text);margin-top:12px;margin-right:8px;
+  display:inline-block;text-decoration:none}
+details.advanced{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;color:var(--text);font-size:13px}
+.pill{background:#22303c;color:var(--accent);border-radius:99px;padding:2px 9px;font-size:11px;margin-left:6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:12px}
+label{display:block;color:var(--muted);font-size:12px}
+select,input[type=file],input[type=number]{width:100%;margin-top:4px;background:#0f1419;color:var(--text);
+  border:1px solid var(--line);border-radius:7px;padding:7px}
+.bar{height:8px;background:#0f1419;border-radius:99px;overflow:hidden;margin:12px 0 8px}
+#bar-fill{height:100%;width:0;background:var(--accent);transition:width .35s ease}
+/* Moving stripes while a step is in flight. The width still carries all the
+   information about progress; this only says the server has not died. */
+#bar-fill.working{background-image:linear-gradient(115deg,
+  rgba(255,255,255,.28) 25%,transparent 25%,transparent 50%,
+  rgba(255,255,255,.28) 50%,rgba(255,255,255,.28) 75%,transparent 75%);
+  background-size:22px 22px;animation:barstripes .9s linear infinite}
+@keyframes barstripes{from{background-position:0 0}to{background-position:22px 0}}
+@media (prefers-reduced-motion:reduce){
+  #bar-fill.working{animation:none}
+  .spinner{animation:none}
+}
+.step{margin:0;color:var(--accent);font-size:13px}
+.steps{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:5px}
+.steps li{color:var(--muted);font-size:12.5px;padding-left:22px;position:relative}
+.steps li::before{content:"○";position:absolute;left:4px}
+.steps li.active{color:var(--text)} .steps li.active::before{content:"●";color:var(--accent)}
+.steps li.done{color:var(--good)} .steps li.done::before{content:"✓";color:var(--good)}
+.spinner{display:inline-block;width:12px;height:12px;border:2px solid var(--line);
+  border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;margin-left:8px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.viewer-wrap{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0f1216}
+iframe{width:100%;height:640px;border:0;display:block}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.row.wrap{flex-wrap:wrap;justify-content:flex-start;gap:8px;margin-top:12px}
+.fact{background:#0f1419;border:1px solid var(--line);border-radius:8px;padding:7px 11px;font-size:12px}
+.fact b{color:var(--accent);font-weight:600}
+.banner{border-radius:9px;padding:11px 13px;margin-bottom:12px;font-size:13px;border:1px solid}
+.banner.relative{background:rgba(255,176,32,.1);border-color:var(--warn);color:#ffd88a}
+.banner.metric{background:rgba(61,220,151,.09);border-color:var(--good);color:#a8f0cd}
+.card.error{border-color:var(--bad)}
+.card.error h2{color:var(--bad)}
+.remedy{color:var(--muted);font-size:13px}
+pre{white-space:pre-wrap;background:#0f1419;padding:10px;border-radius:7px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:500;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+.disabled-note{color:var(--muted);font-size:13px;background:#0f1419;border:1px dashed var(--line);
+  border-radius:9px;padding:14px}
+
+.subhead{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
+  margin:20px 0 4px;font-weight:600}
+.tag{background:#22303c;color:var(--accent);border-radius:99px;padding:1px 8px;
+  font-size:10px;letter-spacing:.04em;margin-left:6px;text-transform:none}
+.context-note{background:#0f1419;border:1px solid var(--line);border-left:3px solid var(--accent);
+  border-radius:8px;padding:11px 13px;margin-top:12px;font-size:13px;color:var(--text)}
+.context-note b{color:var(--accent)}
+
+/* Optional ground sample distance, beside the selects in Processing options. */
+.advanced .muted { display: block; margin-top: 4px; }
+
+/* Prepared-scene gallery on the landing page. */
+.gallery{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:8px;
+  grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.gallery a{display:block;padding:10px 12px;border:1px solid var(--line);
+  border-radius:8px;background:#0f1419;color:var(--text);text-decoration:none}
+.gallery a:hover{border-color:var(--accent)}
+.gallery .g-name{display:block;font-weight:600;font-size:13.5px}
+.gallery .g-meta{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+/* Scenes generated by uploads: same information, visibly not part of the
+   curated set, so a cluttered rehearsal cannot be mistaken for the demo list. */
+.gallery.session a{border-style:dashed;background:transparent}
+.gallery.session .g-name{font-weight:500;color:var(--muted)}
+#gallery-session{border-top:1px solid var(--line);margin-top:18px;padding-top:6px}
+#gallery-session code{color:var(--accent)}
+/* Flashes the drop zone when a file lands outside it. */
+.drop.missed{border-color:var(--warn);background:rgba(255,176,32,.08)}
+
+/* Download the reconstructed surface as a raster. Deliberately styled like a
+   primary action: it is the deliverable ("a DSM in a standard geospatial
+   format"), not an afterthought beside the viewer. */
+.download{margin-top:14px;padding:12px 14px;background:#0f1419;border:1px solid var(--line);
+  border-radius:10px}
+.download-button{display:inline-block;text-decoration:none;padding:9px 14px;margin-top:0}
+.download .pill{vertical-align:middle}
+.download p{margin:8px 0 0}
+
+/* Second link on a gallery card, opening the stages behind that scene. A quiet
+   footer rather than a second button: opening the scene in the viewer is the
+   card's job and stays the obvious action. */
+.gallery li{display:flex;flex-direction:column}
+.gallery a.g-stages{border:none;background:transparent;color:var(--muted);font-size:12px;
+  padding:5px 12px 0;align-self:flex-start;text-decoration:none}
+.gallery a.g-stages:hover{color:var(--accent);text-decoration:underline}
+/* The pipeline panel under a finished reconstruction. Closed by default; its
+   frame is sized by the embedded page, which measures itself. */
+#pipeline-card summary{list-style-position:outside;padding:2px 0}
+#pipeline-card .pill{margin-left:8px}
+#pipeline-card .viewer-wrap{border:0}
+#pipeline-card iframe{height:0;transition:height .15s ease}

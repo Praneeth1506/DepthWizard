@@ -1,0 +1,46 @@
+{
+  "scenes": [
+    {
+      "dir": "DC_43_50",
+      "name": "DC_43_50_h",
+      "units": "metres",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "dir": "DC_43_50_groundtruth",
+      "name": "DC_43_50_gtndsm",
+      "units": "metres",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "dir": "DC_46_32",
+      "name": "DC_46_32_h",
+      "units": "metres",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "dir": "DC_46_32_relative",
+      "name": "DC_46_32_rel",
+      "units": "relative",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "dir": "NYC_22836",
+      "name": "NYC_22836_tierc",
+      "units": "metres",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "dir": "PHL_6150",
+      "name": "PHL_6150_tierc",
+      "units": "metres",
+      "width": 1024,
+      "height": 1024
+    }
+  ]
+}

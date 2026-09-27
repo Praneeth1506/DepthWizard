@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline — Single-View RGB to 3D Elevation</title>
+<link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/static/pipeline.css">
+</head>
+<body>
+<header id="page-header">
+  <h1>What the pipeline did <span id="scene-name" class="scene-name"></span></h1>
+  <p class="sub">One photograph &rarr; relative depth &rarr; calibrated heights &rarr;
+    navigable surface. Every image below is a real intermediate product, not an
+    illustration.</p>
+  <p class="nav-links">
+    <a class="link" id="back-link" href="/">&larr; Platform</a>
+    <a class="link" id="viewer-link" href="#">Open the 3D viewer &#8599;</a>
+  </p>
+</header>
+
+<main>
+  <section id="loading" class="card">
+    <p class="muted" style="margin:0">Loading the pipeline for this scene&hellip;</p>
+  </section>
+
+  <section id="failed" class="card error" hidden>
+    <h2>Could not describe this scene</h2>
+    <p id="failed-message"></p>
+    <p id="failed-remedy" class="remedy"></p>
+  </section>
+
+  <div id="stages" hidden></div>
+</main>
+
+<script type="module" src="/static/pipeline.js"></script>
+</body>
+</html>

@@ -1,0 +1,397 @@
+{
+  "schema_version": "1.0",
+  "tool": "tools/gamus_convert.py",
+  "generated_utc": "2026-09-23T08:53:42.886142+00:00",
+  "source_root": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus",
+  "tile_count": 6,
+  "cities": [
+    "DC",
+    "NYC",
+    "PHL"
+  ],
+  "splits": [
+    "unknown"
+  ],
+  "class_map": {
+    "0": "unlabeled",
+    "1": "ground",
+    "2": "low-vegetation",
+    "3": "building",
+    "4": "water",
+    "5": "road",
+    "6": "tree"
+  },
+  "nodata_note": "GAMUS nDSM rasters carry NO nodata sentinel: no NaN, no -9999. Ground reads as approximately 0, so 'no data' and 'true ground level' are not distinguishable in the AGL raster. MEASURED OVER 36 TILES (12 per city), the three cities use three DIFFERENT conventions: (1) DC minima are only ever exactly 0.000 or exactly -5.000, and in tiles that reach it, up to 81% of pixels sit at exactly -5.000 -- a hard floor that behaves like a fill value, not like terrain. (2) NYC tiles all carry small negatives with arbitrary fractional minima (-0.24 to -3.62) and no common floor, consistent with unclipped LiDAR noise around ground level. (3) PHL tiles have no negatives at all, and 10 of 12 are strictly positive with no exact zeros -- which a simple clip-at-zero would not produce, since clipping creates a spike of exact zeros. Use 'has_negative_values' and 'ndsm_floor' to stratify. Do NOT pool a single RMSE across all three cities without deciding how to treat the DC -5.000 floor: including it as real terrain would corrupt the metric.",
+  "georeferencing_note": "No CRS is written for any tile. GAMUS is not georeferenced.",
+  "tiles_with_negative_ndsm": [
+    "DC_04_23",
+    "NYC_22835",
+    "NYC_22836"
+  ],
+  "tiles": [
+    {
+      "stem": "DC_01_25",
+      "city": "DC",
+      "split": "unknown",
+      "filename_variant": "_RGB",
+      "source": {
+        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_01_25_RGB.h5",
+        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_01_25_AGL.h5",
+        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_01_25_CLS.h5"
+      },
+      "shape": {
+        "height": 1024,
+        "width": 1024
+      },
+      "original_dtypes": {
+        "rgb": "uint8",
+        "ndsm": "float32",
+        "labels": "float32"
+      },
+      "outputs": {
+        "rgb_png": "sample_data/DC_01_25.png",
+        "ndsm_npy": "sample_data/DC_01_25_ndsm.npy",
+        "labels_npy": "sample_data/DC_01_25_labels.npy"
+      },
+      "conversions": [
+        "labels cast float32 -> uint8 (values verified integral)",
+        "RGB written as PNG (no CRS: GAMUS tiles are not georeferenced)"
+      ],
+      "ndsm_statistics": {
+        "units": "metres above ground (nDSM = DSM - DTM)",
+        "dtype": "float32",
+        "min": 0.0,
+        "max": 44.51300048828125,
+        "mean": 11.013118743896484
+      },
+      "has_negative_values": false,
+      "negative_pixel_count": 0,
+      "negative_fraction": 0.0,
+      "zero_fraction": 0.2346782684326172,
+      "ndsm_floor": {
+        "min_value": 0.0,
+        "fraction_at_min": 0.2346782684326172,
+        "strictly_positive": false
+      },
+      "label_values_present": [
+        0,
+        1,
+        2,
+        3,
+        5,
+        6
+      ],
+      "label_names_present": [
+        "unlabeled",
+        "ground",
+        "low-vegetation",
+        "building",
+        "road",
+        "tree"
+      ],
+      "georeferencing": null,
+      "georeferencing_note": "GAMUS tiles carry no CRS or affine transform. None is written, deliberately: inventing one would let a relative result be mistaken for a georeferenced product downstream."
+    },
+    {
+      "stem": "DC_04_23",
+      "city": "DC",
+      "split": "unknown",
+      "filename_variant": "_RGB",
+      "source": {
+        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_04_23_RGB.h5",
+        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_04_23_AGL.h5",
+        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_04_23_CLS.h5"
+      },
+      "shape": {
+        "height": 1024,
+        "width": 1024
+      },
+      "original_dtypes": {
+        "rgb": "uint8",
+        "ndsm": "float32",
+        "labels": "float32"
+      },
+      "outputs": {
+        "rgb_png": "sample_data/DC_04_23.png",
+        "ndsm_npy": "sample_data/DC_04_23_ndsm.npy",
+        "labels_npy": "sample_data/DC_04_23_labels.npy"
+      },
+      "conversions": [
+        "labels cast float32 -> uint8 (values verified integral)",
+        "RGB written as PNG (no CRS: GAMUS tiles are not georeferenced)"
+      ],
+      "ndsm_statistics": {
+        "units": "metres above ground (nDSM = DSM - DTM)",
+        "dtype": "float32",
+        "min": -5.0,
+        "max": 45.0260009765625,
+        "mean": 22.202157974243164
+      },
+      "has_negative_values": true,
+      "negative_pixel_count": 6683,
+      "negative_fraction": 0.006373405456542969,
+      "zero_fraction": 0.03368854522705078,
+      "ndsm_floor": {
+        "min_value": -5.0,
+        "fraction_at_min": 0.006079673767089844,
+        "strictly_positive": false
+      },
+      "label_values_present": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "label_names_present": [
+        "unlabeled",
+        "ground",
+        "low-vegetation",
+        "building",
+        "water",
+        "road",
+        "tree"
+      ],
+      "georeferencing": null,
+      "georeferencing_note": "GAMUS tiles carry no CRS or affine transform. None is written, deliberately: inventing one would let a relative result be mistaken for a georeferenced product downstream."
+    },
+    {
+      "stem": "NYC_22835",
+      "city": "NYC",
+      "split": "unknown",
+      "filename_variant": "_IMG",
+      "source": {
+        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22835_IMG.h5",
+        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22835_AGL.h5",
+        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22835_CLS.h5"
+      },
+      "shape": {
+        "height": 1024,
+        "width": 1024
+      },
+      "original_dtypes": {
+        "rgb": "uint8",
+        "ndsm": "float32",
+        "labels": "uint8"
+      },
+      "outputs": {
+        "rgb_png": "sample_data/NYC_22835.png",
+        "ndsm_npy": "sample_data/NYC_22835_ndsm.npy",
+        "labels_npy": "sample_data/NYC_22835_labels.npy"
+      },
+      "conversions": [
+        "RGB written as PNG (no CRS: GAMUS tiles are not georeferenced)"
+      ],
+      "ndsm_statistics": {
+        "units": "metres above ground (nDSM = DSM - DTM)",
+        "dtype": "float32",
+        "min": -0.8290563821792603,
+        "max": 24.649179458618164,
+        "mean": 3.792520523071289
+      },
+      "has_negative_values": true,
+      "negative_pixel_count": 50957,
+      "negative_fraction": 0.04859638214111328,
+      "zero_fraction": 0.05380821228027344,
+      "ndsm_floor": {
+        "min_value": -0.8290563821792603,
+        "fraction_at_min": 9.5367431640625e-07,
+        "strictly_positive": false
+      },
+      "label_values_present": [
+        0,
+        2,
+        3,
+        5,
+        6
+      ],
+      "label_names_present": [
+        "unlabeled",
+        "low-vegetation",
+        "building",
+        "road",
+        "tree"
+      ],
+      "georeferencing": null,
+      "georeferencing_note": "GAMUS tiles carry no CRS or affine transform. None is written, deliberately: inventing one would let a relative result be mistaken for a georeferenced product downstream."
+    },
+    {
+      "stem": "NYC_22836",
+      "city": "NYC",
+      "split": "unknown",
+      "filename_variant": "_IMG",
+      "source": {
+        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22836_IMG.h5",
+        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22836_AGL.h5",
+        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22836_CLS.h5"
+      },
+      "shape": {
+        "height": 1024,
+        "width": 1024
+      },
+      "original_dtypes": {
+        "rgb": "uint8",
+        "ndsm": "float32",
+        "labels": "uint8"
+      },
+      "outputs": {
+        "rgb_png": "sample_data/NYC_22836.png",
+        "ndsm_npy": "sample_data/NYC_22836_ndsm.npy",
+        "labels_npy": "sample_data/NYC_22836_labels.npy"
+      },
+      "conversions": [
+        "RGB written as PNG (no CRS: GAMUS tiles are not georeferenced)"
+      ],
+      "ndsm_statistics": {
+        "units": "metres above ground (nDSM = DSM - DTM)",
+        "dtype": "float32",
+        "min": -2.8285436630249023,
+        "max": 24.295610427856445,
+        "mean": 2.719938278198242
+      },
+      "has_negative_values": true,
+      "negative_pixel_count": 72444,
+      "negative_fraction": 0.06908798217773438,
+      "zero_fraction": 0.07735347747802734,
+      "ndsm_floor": {
+        "min_value": -2.8285436630249023,
+        "fraction_at_min": 9.5367431640625e-07,
+        "strictly_positive": false
+      },
+      "label_values_present": [
+        0,
+        2,
+        3,
+        5,
+        6
+      ],
+      "label_names_present": [
+        "unlabeled",
+        "low-vegetation",
+        "building",
+        "road",
+        "tree"
+      ],
+      "georeferencing": null,
+      "georeferencing_note": "GAMUS tiles carry no CRS or affine transform. None is written, deliberately: inventing one would let a relative result be mistaken for a georeferenced product downstream."
+    },
+    {
+      "stem": "PHL_0451",
+      "city": "PHL",
+      "split": "unknown",
+      "filename_variant": "_RGB",
+      "source": {
+        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0451_RGB.h5",
+        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0451_AGL.h5",
+        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0451_CLS.h5"
+      },
+      "shape": {
+        "height": 1024,
+        "width": 1024
+      },
+      "original_dtypes": {
+        "rgb": "uint8",
+        "ndsm": "float32",
+        "labels": "uint8"
+      },
+      "outputs": {
+        "rgb_png": "sample_data/PHL_0451.png",
+        "ndsm_npy": "sample_data/PHL_0451_ndsm.npy",
+        "labels_npy": "sample_data/PHL_0451_labels.npy"
+      },
+      "conversions": [
+        "RGB written as PNG (no CRS: GAMUS tiles are not georeferenced)"
+      ],
+      "ndsm_statistics": {
+        "units": "metres above ground (nDSM = DSM - DTM)",
+        "dtype": "float32",
+        "min": 1.3952636436442845e-05,
+        "max": 29.144500732421875,
+        "mean": 1.4265464544296265
+      },
+      "has_negative_values": false,
+      "negative_pixel_count": 0,
+      "negative_fraction": 0.0,
+      "zero_fraction": 0.0,
+      "ndsm_floor": {
+        "min_value": 1.3952636436442845e-05,
+        "fraction_at_min": 1.9073486328125e-06,
+        "strictly_positive": true
+      },
+      "label_values_present": [
+        1,
+        2,
+        6
+      ],
+      "label_names_present": [
+        "ground",
+        "low-vegetation",
+        "tree"
+      ],
+      "georeferencing": null,
+      "georeferencing_note": "GAMUS tiles carry no CRS or affine transform. None is written, deliberately: inventing one would let a relative result be mistaken for a georeferenced product downstream."
+    },
+    {
+      "stem": "PHL_0496",
+      "city": "PHL",
+      "split": "unknown",
+      "filename_variant": "_RGB",
+      "source": {
+        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0496_RGB.h5",
+        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0496_AGL.h5",
+        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0496_CLS.h5"
+      },
+      "shape": {
+        "height": 1024,
+        "width": 1024
+      },
+      "original_dtypes": {
+        "rgb": "uint8",
+        "ndsm": "float32",
+        "labels": "uint8"
+      },
+      "outputs": {
+        "rgb_png": "sample_data/PHL_0496.png",
+        "ndsm_npy": "sample_data/PHL_0496_ndsm.npy",
+        "labels_npy": "sample_data/PHL_0496_labels.npy"
+      },
+      "conversions": [
+        "RGB written as PNG (no CRS: GAMUS tiles are not georeferenced)"
+      ],
+      "ndsm_statistics": {
+        "units": "metres above ground (nDSM = DSM - DTM)",
+        "dtype": "float32",
+        "min": 4.650878963730065e-06,
+        "max": 50.723907470703125,
+        "mean": 1.6148422956466675
+      },
+      "has_negative_values": false,
+      "negative_pixel_count": 0,
+      "negative_fraction": 0.0,
+      "zero_fraction": 0.0,
+      "ndsm_floor": {
+        "min_value": 4.650878963730065e-06,
+        "fraction_at_min": 4.76837158203125e-06,
+        "strictly_positive": true
+      },
+      "label_values_present": [
+        1,
+        2,
+        3,
+        5,
+        6
+      ],
+      "label_names_present": [
+        "ground",
+        "low-vegetation",
+        "building",
+        "road",
+        "tree"
+      ],
+      "georeferencing": null,
+      "georeferencing_note": "GAMUS tiles carry no CRS or affine transform. None is written, deliberately: inventing one would let a relative result be mistaken for a georeferenced product downstream."
+    }
+  ]
+}
