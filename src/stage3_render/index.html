@@ -6,7 +6,14 @@
 <title>Terrain Viewer — Stage 3</title>
 <style>
   :root {
-    --bg: #0f1216; --panel: rgba(20,24,30,0.92); --line: #2b333d;
+    --bg: #0f1216; --panel: rgb(20,24,30); --line: #2b333d;
+    /* Opaque, where it used to be 0.92 alpha. The panels now sit over a lit
+       sky instead of a near-black background, and at 0.92 the bleed-through
+       measurably cost the honesty overlays contrast: the exaggeration caveat
+       fell from 9.81:1 to 9.23:1 and the units HUD from 14.82:1 to 13.95:1.
+       Both are still well past WCAG AAA, but these particular overlays are the
+       ones that must not get quietly harder to read, so the glassiness goes
+       instead. Measured, not assumed. */
     --text: #e8edf3; --muted: #93a1b0; --accent: #5ac8fa; --warn: #ffb020;
   }
   * { box-sizing: border-box; }
@@ -133,8 +140,8 @@
   <select id="res">
     <option value="128">128 — 16k verts</option>
     <option value="256">256 — 65k verts</option>
-    <option value="512" selected>512 — 262k verts</option>
-    <option value="1024">1024 — 1.05M verts (full raster)</option>
+    <option value="512">512 — 262k verts</option>
+    <option value="1024" selected>1024 — 1.05M verts (full raster)</option>
   </select>
   <label for="invalid">Invalid / no-data pixels</label>
   <select id="invalid">
@@ -148,6 +155,18 @@
     <option value="height">Height colour ramp</option>
     <option value="wireframe">Wireframe</option>
   </select>
+  <label for="walls">Building edges</label>
+  <select id="walls">
+    <option value="off" selected>Flat grid (sloped edges)</option>
+    <option value="on">Extruded vertical walls (experimental)</option>
+  </select>
+  <div class="muted" id="walls-note" style="margin-top:6px"></div>
+
+  <h2>Lighting</h2>
+  <label for="exposure">Exposure</label>
+  <input id="exposure" type="range" min="0.3" max="2.5" step="0.05" value="1.15">
+  <div class="row"><span>Current</span><span class="value" id="exposure-value">1.15</span></div>
+  <div class="muted" id="sun-note" style="margin-top:6px"></div>
 </div>
 
 <div id="hud" class="panel">
@@ -208,6 +227,6 @@
      every later change is picked up on the next revalidation and this token
      does not need bumping again. It is here to get browsers that cached the
      old file before that header existed onto the current one. -->
-<script type="module" src="./js/viewer.js?v=20260925"></script>
+<script type="module" src="./js/viewer.js?v=20260928"></script>
 </body>
 </html>

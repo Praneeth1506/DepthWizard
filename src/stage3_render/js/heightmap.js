@@ -43,6 +43,355 @@ export function axisSamples(extent, target) {
 }
 
 /**
+ * Defaults for wall extrusion. See {@link buildWallGeometry} for the reasoning.
+ */
+export const WALL_DEFAULTS = {
+  enabled: false,
+  /**
+   * Minimum true height difference across a cell, in the heightmap's own
+   * units, before that cell is considered a discontinuity.
+   *
+   * **On true heights, not displayed ones.** Vertical exaggeration is a
+   * cosmetic slider; if the threshold read exaggerated heights, dragging it
+   * would make walls appear and vanish as geometry popped in and out, and the
+   * viewer's fast exaggeration path rescales vertices in place without
+   * rebuilding the mesh, so the wall set would silently go stale. A building is
+   * a building at 1.0x and at 8.0x.
+   */
+  minRise: 2.0,
+  /**
+   * Minimum rise-over-run before a discontinuity counts, as a ratio.
+   *
+   * Rise alone is not enough, and this is the difference between walls and
+   * ruined terrain. On a 0.33 m/px city tile a building edge climbs ~12 m in
+   * one cell, a gradient of about 36. On a 10 m/px alpine scene a genuinely
+   * steep slope climbs maybe 5 m in one cell, a gradient of 0.5. A rise-only
+   * test at 2 m would wall the entire Alps into a staircase. 2.0 is about 63
+   * degrees: steeper than any real terrain, shallower than any building side.
+   *
+   * It is also what makes the test behave sensibly across mesh resolutions,
+   * since halving the resolution doubles the run for the same rise.
+   */
+  minGradient: 2.0,
+  /**
+   * Per-source-pixel class ids, length width*height, or `null`.
+   *
+   * **The seam for segmentation, which is the next session's work.** When a
+   * mask is supplied, only discontinuities whose *upper* pixel belongs to
+   * {@link WALL_DEFAULTS.wallClasses} are extruded -- buildings get walls,
+   * tree canopy keeps its soft rounded geometry, water and ground stay flat.
+   * When it is `null`, which is the case until that model is wired in, every
+   * qualifying discontinuity is walled and tree crowns get walls too. That is
+   * wrong-looking and is meant to be: it is the argument for the mask.
+   */
+  classMask: null,
+  /** Class ids that may produce walls. Ignored when `classMask` is null. */
+  wallClasses: null,
+  /**
+   * Half-width, in source pixels, of the window the rise is measured across.
+   *
+   * **Measured, and the single most important number here.** Depth Anything
+   * does not produce sharp edges: on scene 01 the largest height change
+   * between two adjacent pixels anywhere in the raster is 4.3 m, and a 12 m
+   * building climbs over a band 4 px wide at the median and 7 px at p90. A
+   * test that looks only at one cell's four corners therefore never sees more
+   * than a fraction of a building's height, and walls appear as scattered
+   * fragments along the steepest part of each edge rather than as a wall.
+   *
+   * Widening the window to span the band lets every cell in it agree on the
+   * same top and bottom, so the whole transition becomes one slab with the
+   * interior faces culled -- a wall with a little thickness, which is what a
+   * wall has. 4 covers the band to about p95.
+   *
+   * Expressed as a **width on the ground, in the heightmap's own horizontal
+   * units**, and converted to cells against the mesh spacing. Pixels would be
+   * the wrong unit: 4 px is 1.3 m on a 0.33 m/px city tile and 40 m on a
+   * 10 m/px alpine scene, and a 40 m window is not a building edge. Sizing it
+   * in metres makes it collapse to zero on coarse scenes, which correctly
+   * returns them to the plain cell test.
+   */
+  edgeSpan: 3.0,
+};
+
+/**
+ * Build a predicate deciding whether a source pixel may produce a wall.
+ *
+ * Separated out so the gate can be tested without building any geometry, and
+ * so wiring a real segmentation mask in later is a change of argument rather
+ * than a change of structure.
+ *
+ * @param {Uint8Array|number[]|null} classMask Per-source-pixel class ids, or null.
+ * @param {number[]|Set<number>|null} wallClasses Ids allowed to produce walls.
+ * @returns {(sourceIndex: number) => boolean} True when a wall is permitted.
+ */
+export function wallClassGate(classMask, wallClasses) {
+  if (!classMask) {
+    // No segmentation available: wall every qualifying discontinuity.
+    return () => true;
+  }
+  const allowed = wallClasses instanceof Set
+    ? wallClasses
+    : new Set(wallClasses || []);
+  if (allowed.size === 0) return () => false;
+  return (sourceIndex) => allowed.has(classMask[sourceIndex]);
+}
+
+/**
+ * Separable sliding-window min and max over a grid.
+ *
+ * Two 1-D passes rather than one 2-D pass: at a 9-cell window over a million
+ * cells the naive form is ~80M comparisons per rebuild, and the mesh rebuilds
+ * whenever resolution, shading or the wall toggle changes.
+ *
+ * @param {Float32Array} source Values, row-major, NaN allowed.
+ * @param {number} w Grid width.
+ * @param {number} h Grid height.
+ * @param {number} radius Half-window in cells.
+ * @returns {{min: Float32Array, max: Float32Array}} Windowed extremes, NaN
+ *   wherever any cell in the window was NaN.
+ */
+export function windowExtremes(source, w, h, radius) {
+  const passMin = new Float32Array(w * h);
+  const passMax = new Float32Array(w * h);
+  // Horizontal.
+  for (let r = 0; r < h; r += 1) {
+    for (let c = 0; c < w; c += 1) {
+      let lo = Infinity;
+      let hi = -Infinity;
+      let bad = false;
+      for (let k = Math.max(0, c - radius); k <= Math.min(w - 1, c + radius); k += 1) {
+        const v = source[r * w + k];
+        if (!Number.isFinite(v)) { bad = true; break; }
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      passMin[r * w + c] = bad ? NaN : lo;
+      passMax[r * w + c] = bad ? NaN : hi;
+    }
+  }
+  // Vertical.
+  const min = new Float32Array(w * h);
+  const max = new Float32Array(w * h);
+  for (let r = 0; r < h; r += 1) {
+    for (let c = 0; c < w; c += 1) {
+      let lo = Infinity;
+      let hi = -Infinity;
+      let bad = false;
+      for (let k = Math.max(0, r - radius); k <= Math.min(h - 1, r + radius); k += 1) {
+        const a = passMin[k * w + c];
+        const b = passMax[k * w + c];
+        if (!Number.isFinite(a) || !Number.isFinite(b)) { bad = true; break; }
+        if (a < lo) lo = a;
+        if (b > hi) hi = b;
+      }
+      min[r * w + c] = bad ? NaN : lo;
+      max[r * w + c] = bad ? NaN : hi;
+    }
+  }
+  return { min, max };
+}
+
+/**
+ * Extrude vertical walls at height discontinuities.
+ *
+ * **The problem.** A displaced flat grid has no vertical faces, so a building
+ * side is a one-cell ramp with roof-adjacent texture stretched down it. It
+ * reads as smearing, and directional lighting makes it worse rather than
+ * better, because the shading is then correct for a shape that is wrong.
+ *
+ * **What this does.** A cell whose four corners span more than a threshold --
+ * both in absolute rise and in rise-over-run -- has its two ramp triangles
+ * dropped and is replaced by a flat-topped box: a roof patch at the cell's
+ * highest corner, and vertical side faces down to its lowest. Only cells on a
+ * building's *perimeter* qualify, since a cell in the middle of a roof or of
+ * open ground spans almost nothing, so the cost scales with perimeter rather
+ * than with area.
+ *
+ * **Faces do not share vertices.** Every face gets its own four, so
+ * `computeVertexNormals` gives each its true normal. Sharing them would
+ * average roof and wall normals together and the wall would shade as a soft
+ * bevel -- which is exactly the look this exists to remove, and would leave
+ * walls responding wrongly to the sun.
+ *
+ * **Interior faces are culled** against the neighbouring cell's own top, so a
+ * contiguous building emits walls only around its outside.
+ *
+ * **Never at a no-data boundary.** A cell with any invalid corner is skipped
+ * outright. Walling the edge of missing data would present absence as
+ * structure, which is the one thing the hole policy exists to prevent.
+ *
+ * Two consequences worth stating plainly. The roof of a straddling cell is
+ * flattened up to its highest corner, so a footprint grows by up to half a
+ * cell -- 0.17 m on a 0.33 m/px tile. And without a class mask, anything with
+ * a sharp edge is walled, including tree crowns.
+ *
+ * @param {object} options Options.
+ * @param {Float32Array} options.rawHeights True per-vertex heights, NaN where invalid.
+ * @param {Uint8Array} options.valid Per-vertex validity flags.
+ * @param {Int32Array} options.cols Source column index per grid column.
+ * @param {Int32Array} options.rows Source row index per grid row.
+ * @param {number} options.gridWidth Vertices per row.
+ * @param {number} options.gridHeight Vertices per column.
+ * @param {number} options.width Source raster width.
+ * @param {number} options.spacing World units between adjacent samples.
+ * @param {number} options.exaggeration Vertical scale applied to heights.
+ * @param {number} options.minRise Minimum true rise across a cell.
+ * @param {number} options.minGradient Minimum rise-over-run across the window.
+ * @param {number} options.edgeRadius Half-window in grid cells.
+ * @param {(sourceIndex: number) => boolean} options.gate Class gate.
+ * @returns {{positions: number[], uvs: number[], indices: number[],
+ *            walledCells: Uint8Array, cellCount: number}} Wall attributes,
+ *   with `walledCells` flagging which cells lost their ramp triangles.
+ */
+export function buildWallGeometry(options) {
+  const {
+    rawHeights, valid, cols, rows, gridWidth, gridHeight, width,
+    spacing, exaggeration, minRise, minGradient, edgeRadius = 0, gate,
+  } = options;
+
+  const cellsX = gridWidth - 1;
+  const cellsY = gridHeight - 1;
+  const walledCells = new Uint8Array(Math.max(cellsX * cellsY, 0));
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  if (cellsX <= 0 || cellsY <= 0) {
+    return { positions, uvs, indices, walledCells, cellCount: 0 };
+  }
+
+  // Per-cell top and bottom, measured across a window rather than across the
+  // cell's own four corners. See WALL_DEFAULTS.edgeRadius: a depth model's
+  // building edge is a band several pixels wide, so the cell alone never sees
+  // the building's real height. Every cell in a band lands on the same top and
+  // bottom, which is what lets the neighbour cull turn the band into one slab.
+  const radius = Math.max(0, Math.round(edgeRadius));
+  const windowed = radius > 0
+    ? windowExtremes(rawHeights, gridWidth, gridHeight, radius)
+    : null;
+  const cellTop = new Float32Array(cellsX * cellsY);
+  const cellBottom = new Float32Array(cellsX * cellsY);
+  for (let r = 0; r < cellsY; r += 1) {
+    for (let c = 0; c < cellsX; c += 1) {
+      const a = r * gridWidth + c;
+      const corners = [a, a + 1, a + gridWidth, a + gridWidth + 1];
+      const ci = r * cellsX + c;
+      if (corners.some((i) => !valid[i])) {
+        cellTop[ci] = NaN;
+        cellBottom[ci] = NaN;
+        continue;
+      }
+      let lo = Infinity;
+      let hi = -Infinity;
+      if (windowed) {
+        for (const i of corners) {
+          const a2 = windowed.min[i];
+          const b2 = windowed.max[i];
+          if (!Number.isFinite(a2) || !Number.isFinite(b2)) { lo = NaN; break; }
+          if (a2 < lo) lo = a2;
+          if (b2 > hi) hi = b2;
+        }
+      } else {
+        for (const i of corners) {
+          const h = rawHeights[i];
+          if (h < lo) lo = h;
+          if (h > hi) hi = h;
+        }
+      }
+      cellTop[ci] = Number.isFinite(lo) ? hi : NaN;
+      cellBottom[ci] = Number.isFinite(lo) ? lo : NaN;
+    }
+  }
+
+  // The gradient is measured across the window, not across one cell. Dividing
+  // a window-wide rise by a single cell's width would report a 40 m alpine
+  // slope as a 4.0 gradient and wall the Alps into a staircase.
+  const run = (spacing > 0 ? spacing : 1) * (2 * radius + 1);
+  let cellCount = 0;
+
+  for (let r = 0; r < cellsY; r += 1) {
+    for (let c = 0; c < cellsX; c += 1) {
+      const ci = r * cellsX + c;
+      const top = cellTop[ci];
+      const bottom = cellBottom[ci];
+      if (!Number.isFinite(top) || !Number.isFinite(bottom)) continue;
+      const rise = top - bottom;
+      if (rise < minRise) continue;
+      if (rise / run < minGradient) continue;
+
+      // The gate reads the cell's highest corner: a wall belongs to whatever
+      // stands up, which is the roof, not the ground beside it.
+      const a = r * gridWidth + c;
+      const corners = [a, a + 1, a + gridWidth, a + gridWidth + 1];
+      let peak = corners[0];
+      for (const i of corners) if (rawHeights[i] > rawHeights[peak]) peak = i;
+      const peakRow = rows[Math.floor(peak / gridWidth)];
+      const peakCol = cols[peak % gridWidth];
+      if (!gate(peakRow * width + peakCol)) continue;
+
+      walledCells[ci] = 1;
+      cellCount += 1;
+
+      const halfX = ((gridWidth - 1) * spacing) / 2;
+      const halfZ = ((gridHeight - 1) * spacing) / 2;
+      const x0 = c * spacing - halfX;
+      const x1 = (c + 1) * spacing - halfX;
+      const z0 = r * spacing - halfZ;
+      const z1 = (r + 1) * spacing - halfZ;
+      const yTop = top * exaggeration;
+      const yBottom = bottom * exaggeration;
+
+      // Walls carry no photo texture -- a nadir image has no facades in it --
+      // so their UVs are parked on one texel and the renderer gives them their
+      // own flat material. Keeping them in the same buffer as the terrain and
+      // separating by draw group is what leaves the terrain's own UVs, and the
+      // alignment guarantee that rests on them, completely untouched.
+      const quad = (corners3) => {
+        const base = positions.length / 3;
+        for (const [x, y, z] of corners3) {
+          positions.push(x, y, z);
+          uvs.push(0, 0);
+        }
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      };
+
+      // Roof patch: flat, at the cell's highest corner.
+      quad([[x0, yTop, z0], [x0, yTop, z1], [x1, yTop, z1], [x1, yTop, z0]]);
+
+      // Side faces, each culled when the neighbour already stands as high.
+      const neighbourTop = (nr, nc) => {
+        if (nr < 0 || nc < 0 || nr >= cellsY || nc >= cellsX) return -Infinity;
+        const t = cellTop[nr * cellsX + nc];
+        return Number.isFinite(t) ? t : -Infinity;
+      };
+      // Neighbouring cells in the same band land on windows that differ by a
+      // few millimetres, and at 1e-4 every one of those differences emitted a
+      // hairline face. Across a building front that is thousands of slivers,
+      // which is what produced the speckle over the wall. A face has to be
+      // worth drawing: nothing below a twentieth of the wall threshold is.
+      const EPSILON = Math.max(1e-4, minRise * 0.05);
+      // -Z face (north), wound so its normal points away from the cell.
+      if (neighbourTop(r - 1, c) < top - EPSILON) {
+        quad([[x0, yTop, z0], [x1, yTop, z0], [x1, yBottom, z0], [x0, yBottom, z0]]);
+      }
+      // +Z face (south).
+      if (neighbourTop(r + 1, c) < top - EPSILON) {
+        quad([[x1, yTop, z1], [x0, yTop, z1], [x0, yBottom, z1], [x1, yBottom, z1]]);
+      }
+      // -X face (west).
+      if (neighbourTop(r, c - 1) < top - EPSILON) {
+        quad([[x0, yTop, z1], [x0, yTop, z0], [x0, yBottom, z0], [x0, yBottom, z1]]);
+      }
+      // +X face (east).
+      if (neighbourTop(r, c + 1) < top - EPSILON) {
+        quad([[x1, yTop, z0], [x1, yTop, z1], [x1, yBottom, z1], [x1, yBottom, z0]]);
+      }
+    }
+  }
+
+  return { positions, uvs, indices, walledCells, cellCount };
+}
+
+/**
  * Build interleaved mesh attributes from a heightmap.
  *
  * Geometry convention: X is the raster's column axis, Z its row axis, Y is up.
@@ -71,7 +420,9 @@ export function buildTerrainGeometry(options) {
     heights, width, height,
     resolution = 256, exaggeration = 1, spacing = 1,
     invalidPolicy = 'hole', flatFill = FLAT_FILL_DEFAULT,
+    walls = null,
   } = options;
+  const wallOptions = { ...WALL_DEFAULTS, ...(walls || {}) };
 
   if (!INVALID_POLICIES.includes(invalidPolicy)) {
     throw new RangeError(
@@ -91,6 +442,9 @@ export function buildTerrainGeometry(options) {
   const positions = new Float32Array(vertexCount * 3);
   const uvs = new Float32Array(vertexCount * 2);
   const valid = new Uint8Array(vertexCount);
+  // True, unexaggerated heights. positions[] carries y * exaggeration, and the
+  // discontinuity test must not read that; see WALL_DEFAULTS.minRise.
+  const rawHeights = new Float32Array(vertexCount);
 
   const halfX = ((gridWidth - 1) * spacing) / 2;
   const halfZ = ((gridHeight - 1) * spacing) / 2;
@@ -106,6 +460,7 @@ export function buildTerrainGeometry(options) {
       const vi = r * gridWidth + c;
       const raw = heights[srcRow * width + srcCol];
       const isValid = Number.isFinite(raw);
+      rawHeights[vi] = isValid ? raw : NaN;
       if (isValid) {
         valid[vi] = 1;
         if (raw < minHeight) minHeight = raw;
@@ -127,14 +482,38 @@ export function buildTerrainGeometry(options) {
     fillInvalidByNearest(positions, valid, gridWidth, gridHeight, exaggeration);
   }
 
+  const wall = wallOptions.enabled
+    ? buildWallGeometry({
+      rawHeights, valid, cols, rows, gridWidth, gridHeight, width,
+      spacing, exaggeration,
+      minRise: wallOptions.minRise,
+      minGradient: wallOptions.minGradient,
+      // A width on the ground to a half-window in cells. Clamped: a window
+      // wider than a few cells stops describing an edge and starts describing
+      // the neighbourhood.
+      edgeRadius: spacing > 0
+        ? Math.min(8, Math.round(wallOptions.edgeSpan / (2 * spacing)))
+        : 0,
+      gate: wallClassGate(wallOptions.classMask, wallOptions.wallClasses),
+    })
+    : null;
+  const cellsX = gridWidth - 1;
+
   const indices = [];
   let droppedTriangles = 0;
+  let replacedTriangles = 0;
   for (let r = 0; r < gridHeight - 1; r += 1) {
     for (let c = 0; c < gridWidth - 1; c += 1) {
       const a = r * gridWidth + c;
       const b = a + 1;
       const d = a + gridWidth;
       const e = d + 1;
+      // A walled cell's ramp is what the wall replaces; leaving it in place
+      // would put the smeared slope inside the box, poking through its faces.
+      if (wall && wall.walledCells[r * cellsX + c]) {
+        replacedTriangles += 2;
+        continue;
+      }
       for (const tri of [[a, d, b], [b, d, e]]) {
         if (invalidPolicy === 'hole' && tri.some((i) => !valid[i])) {
           droppedTriangles += 1;
@@ -145,15 +524,39 @@ export function buildTerrainGeometry(options) {
     }
   }
 
+  // Terrain triangles first, then walls, so the renderer can draw each with
+  // its own material by index range without reordering anything.
+  const terrainIndexCount = indices.length;
+  let finalPositions = positions;
+  let finalUvs = uvs;
+  let finalIndices = indices;
+  if (wall && wall.cellCount > 0) {
+    const extraVertices = wall.positions.length / 3;
+    finalPositions = new Float32Array(positions.length + wall.positions.length);
+    finalPositions.set(positions, 0);
+    finalPositions.set(wall.positions, positions.length);
+    finalUvs = new Float32Array(uvs.length + wall.uvs.length);
+    finalUvs.set(uvs, 0);
+    finalUvs.set(wall.uvs, uvs.length);
+    finalIndices = indices.concat(wall.indices.map((i) => i + vertexCount));
+    void extraVertices;
+  }
+
   return {
-    positions,
-    uvs,
-    indices: new Uint32Array(indices),
+    positions: finalPositions,
+    uvs: finalUvs,
+    indices: new Uint32Array(finalIndices),
     gridWidth,
     gridHeight,
+    terrainIndexCount,
+    wallIndexCount: finalIndices.length - terrainIndexCount,
     stats: {
-      vertexCount,
-      triangleCount: indices.length / 3,
+      vertexCount: finalPositions.length / 3,
+      gridVertexCount: vertexCount,
+      triangleCount: finalIndices.length / 3,
+      wallTriangleCount: (finalIndices.length - terrainIndexCount) / 3,
+      walledCells: wall ? wall.cellCount : 0,
+      replacedTriangles,
       invalidVertices,
       droppedTriangles,
       invalidFraction: vertexCount ? invalidVertices / vertexCount : 0,

@@ -9,18 +9,36 @@
  */
 
 import * as THREE from 'three';
+import { Environment, exposureForTexture } from './environment.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
 import {
   buildTerrainGeometry, clampFlyPosition, defaultExaggeration, heightStats,
-  spacingFor,
+  spacingFor, WALL_DEFAULTS,
 } from './heightmap.js';
 import {
   MEASURE_OK, formatMeasurement, localGradient, measureHeight, measureSlope,
   sampleHeight, slopeUnavailableReason, worldToPixel,
 } from './measure.js';
 import { formatHeight, loadScene } from './scene-loader.js';
+
+/**
+ * Opening mesh resolution, overridable with a `res` URL parameter.
+ *
+ * The default is the full raster. The override exists for the headless
+ * click-path harness, which checks correctness rather than rendering quality:
+ * software rendering a million-vertex mesh made that run take minutes and time
+ * out on its own assertions, which turned a slow machine into something
+ * indistinguishable from a regression. Every code path is the same at 512.
+ *
+ * @returns {number} A resolution from the selector's allowed set.
+ */
+function initialResolution() {
+  const allowed = [128, 256, 512, 1024];
+  const requested = Number(new URLSearchParams(location.search).get('res'));
+  return allowed.includes(requested) ? requested : 1024;
+}
 
 /** Current world extent of the mesh along its longest axis. @returns {number} Metres. */
 function meshExtent() {
@@ -34,13 +52,28 @@ const state = {
   scene: null, camera: null, renderer: null, mesh: null,
   orbit: null, fly: null, mode: 'orbit',
   data: null, texture: null,
-  resolution: 512, exaggeration: 1, invalidPolicy: 'hole', shading: 'texture',
+  resolution: initialResolution(), exaggeration: 1, invalidPolicy: 'hole', shading: 'texture',
   baseHeights: null, appliedExaggeration: 1, normalTimer: 0, defaultExaggeration: 1,
   gridWidth: 0, gridHeight: 0, verticalCentre: 0, spacing: 1, accuracyNote: null,
   tool: 'off', pending: null, measurements: [], markerGroup: null, refusalTimer: 0,
   raycaster: null, pointer: null,
   keys: new Set(), lastFrame: performance.now(), fpsAccum: [], velocity: new THREE.Vector3(),
+  environment: null, exposure: 1.15, walls: false, lastBuild: null, useMask: true,
 };
+
+/**
+ * Land-cover classes whose edges are extruded into walls.
+ *
+ * GAMUS numbering, which is what the labelled tiles ship with: 3 is building.
+ * Trees (6) and low vegetation (2) are deliberately absent -- canopy should
+ * keep its rounded geometry, not acquire vertical sides. Ground, road and
+ * water are flat and have no edges worth extruding.
+ *
+ * A segmentation model's own class ids will need mapping onto these; that
+ * mapping is next session's work and belongs wherever the mask is produced,
+ * not here.
+ */
+const BUILDING_CLASSES = [3];
 
 const el = (id) => document.getElementById(id);
 
@@ -58,6 +91,15 @@ function rebuildMesh() {
     exaggeration: state.exaggeration,
     spacing: provisional,
     invalidPolicy: state.invalidPolicy,
+    walls: {
+      ...WALL_DEFAULTS,
+      enabled: state.walls,
+      // The seam for segmentation. A scene may already carry a land-cover
+      // mask (GAMUS tiles ship labelled); a scene without one walls every
+      // qualifying discontinuity, tree crowns included.
+      classMask: state.useMask ? (state.data.classMask || null) : null,
+      wallClasses: BUILDING_CLASSES,
+    },
   });
 
   const geometry = new THREE.BufferGeometry();
@@ -69,7 +111,10 @@ function rebuildMesh() {
   if (state.mesh) {
     state.scene.remove(state.mesh);
     state.mesh.geometry.dispose();
-    state.mesh.material.dispose();
+    // The mesh carries an array of materials once walls exist, and calling
+    // dispose() on an array is a silent no-op that leaks a GPU program per
+    // rebuild -- and the mesh rebuilds on every resolution or shading change.
+    for (const material of [state.mesh.material].flat()) material.dispose();
   }
 
   // Keep the unexaggerated Y of every vertex so the exaggeration slider can
@@ -82,11 +127,26 @@ function rebuildMesh() {
   state.baseHeights = base;
   state.appliedExaggeration = state.exaggeration;
 
+  // Walls carry no photo texture, so they are drawn as a second group with a
+  // flat material. Splitting by index range leaves the terrain's own UVs, and
+  // the texture-to-mesh alignment guarantee that rests on them, untouched.
+  geometry.clearGroups();
+  if (built.wallIndexCount > 0) {
+    geometry.addGroup(0, built.terrainIndexCount, 0);
+    geometry.addGroup(built.terrainIndexCount, built.wallIndexCount, 1);
+  }
   const material = makeMaterial(built, geometry);
   state.mesh = new THREE.Mesh(geometry, material);
   state.mesh.frustumCulled = false;
+  // Terrain shadows itself: ridges shade valleys, buildings shade streets.
+  // Both flags are needed on the one mesh, since there is nothing else in the
+  // scene to cast onto it. No-data holes are missing triangles rather than
+  // flat ones, so they cast nothing and simply let the light through.
+  state.mesh.castShadow = true;
+  state.mesh.receiveShadow = true;
   state.scene.add(state.mesh);
 
+  state.lastBuild = built;
   state.spacing = spacingFor(meta, built.gridWidth);
   state.gridWidth = built.gridWidth;
   state.gridHeight = built.gridHeight;
@@ -146,9 +206,43 @@ function scheduleNormalRefresh() {
  *   has to land on THIS geometry: writing it to `state.mesh` instead targeted
  *   the previous mesh, whose geometry had already been disposed, so the new
  *   one was drawn with `vertexColors: true` and no colours — solid black.
- * @returns {THREE.Material} The material to use.
+ * @returns {THREE.Material|THREE.Material[]} One material, or a pair when the
+ *   geometry carries wall groups: index 0 terrain, index 1 walls.
  */
 function makeMaterial(built, geometry) {
+  const surface = makeSurfaceMaterial(built, geometry);
+  if (built.wallIndexCount > 0) return [surface, makeWallMaterial()];
+  return surface;
+}
+
+/**
+ * Material for extruded walls.
+ *
+ * A nadir photo contains no facades, so there is nothing truthful to map onto
+ * a wall. A neutral mineral grey, identical on every wall, reads as a stated
+ * convention rather than as a texturing bug -- which is what a stretched strip
+ * of roof pixels reads as. Slightly rougher and slightly darker than the
+ * terrain so the corner between roof and wall stays visible under a high sun.
+ *
+ * @returns {THREE.Material} The wall material.
+ */
+function makeWallMaterial() {
+  return new THREE.MeshStandardMaterial({
+    color: 0x8d8579, roughness: 0.88, metalness: 0,
+    // Single-sided: a wall is the outside of something solid, and backface
+    // culling stops the far side of a building showing through its own roof.
+    side: THREE.FrontSide,
+  });
+}
+
+/**
+ * Create the terrain surface material for the current shading mode.
+ *
+ * @param {object} built Output of buildTerrainGeometry, for the height range.
+ * @param {THREE.BufferGeometry} geometry The geometry this material applies to.
+ * @returns {THREE.Material} The material to use.
+ */
+function makeSurfaceMaterial(built, geometry) {
   if (state.shading === 'wireframe') {
     return new THREE.MeshBasicMaterial({ color: 0x5ac8fa, wireframe: true });
   }
@@ -170,6 +264,89 @@ function makeMaterial(built, geometry) {
   }
   return new THREE.MeshStandardMaterial({
     map: state.texture, roughness: 0.95, metalness: 0, side: THREE.DoubleSide,
+  });
+}
+
+
+
+
+/**
+ * Report what wall extrusion did to this scene, and what it cannot yet know.
+ *
+ * The count is worth showing because it is the honest measure of how much
+ * geometry this feature added, and because on a scene with tree cover it will
+ * be conspicuously too high -- which is the argument for the segmentation mask
+ * rather than something to hide.
+ *
+ * @returns {void}
+ */
+function updateWallNote() {
+  const note = el('walls-note');
+  if (!state.walls) {
+    note.textContent = 'Flat grid: building edges render as one-cell ramps with '
+      + 'roof texture stretched down them.';
+    return;
+  }
+  const stats = state.lastBuild?.stats;
+  if (!stats) { note.textContent = ''; return; }
+  const masked = state.useMask && Boolean(state.data?.classMask);
+  note.innerHTML = `${stats.walledCells.toLocaleString()} edge cells extruded, `
+    + `${stats.wallTriangleCount.toLocaleString()} wall triangles. `
+    + (masked
+      ? 'Gated by this scene\'s land-cover mask, so only building edges are '
+        + 'walled and tree canopy keeps its rounded shape.'
+      : '<b>No land-cover mask for this scene</b>, so every sharp edge is walled '
+        + '&mdash; including tree crowns, which should stay rounded.');
+}
+
+/**
+ * State where this scene's sun angle came from.
+ *
+ * A real position and an invented one must not look alike in the interface.
+ * The georeferenced scenes get a true angle for their own coordinates; GAMUS
+ * tiles get a chosen one, and the panel says so rather than implying the light
+ * means something.
+ *
+ * @returns {void}
+ */
+function updateSunNote() {
+  const lighting = state.data?.meta?.lighting;
+  const angle = state.environment?.angle;
+  if (!angle) return;
+  el('sun-note').innerHTML = angle.real
+    ? `Sun at <b>${angle.elevationDeg.toFixed(0)}&deg;</b> elevation, bearing `
+      + `${angle.azimuthDeg.toFixed(0)}&deg; &mdash; the real position over `
+      + `${lighting.latitude.toFixed(2)}, ${lighting.longitude.toFixed(2)}. `
+      + 'Lighting is cosmetic and says nothing about accuracy.'
+    : 'This scene has no coordinates, so the sun angle is chosen for legibility, '
+      + 'not computed. Lighting is cosmetic.';
+}
+
+/**
+ * Re-fit sky, sun, shadow frustum and fog to the current mesh.
+ *
+ * Cosmetic only. Called after every mesh rebuild and on every exaggeration
+ * change, because both alter the bounds the shadow camera has to cover.
+ *
+ * @returns {void}
+ */
+function refreshEnvironment() {
+  if (!state.environment || !state.data) return;
+  const stats = state.data.meta.statistics || {};
+  const span = Number.isFinite(stats.max) && Number.isFinite(stats.min)
+    ? stats.max - stats.min
+    : 1;
+  // Walls shade themselves, so the fill has to know whether any exist.
+  state.environment.setWallCompensation(state.walls);
+  state.environment.applyScene({
+    extentX: (state.gridWidth - 1) * state.spacing || 1,
+    extentZ: (state.gridHeight - 1) * state.spacing || 1,
+    verticalSpan: span,
+    verticalCentre: state.verticalCentre,
+    exaggeration: state.exaggeration,
+    lighting: state.data.meta.lighting,
+    // Haze is measured in metres, so it only applies where metres exist.
+    isMetric: Boolean(state.data.meta.is_metric && state.data.meta.pixel_size_m),
   });
 }
 
@@ -801,6 +978,14 @@ async function loadAndShow(dir) {
   state.texture.colorSpace = THREE.SRGBColorSpace;
   state.texture.anisotropy = state.renderer.capabilities.getMaxAnisotropy();
 
+  // Per-scene default exposure, from the photo's own brightness. A single
+  // global value cannot serve both dark alpine rock and a bright concrete
+  // apron; see exposureForTexture.
+  state.exposure = exposureForTexture(state.texture.image);
+  state.renderer.toneMappingExposure = state.exposure;
+  el('exposure').value = String(state.exposure);
+  el('exposure-value').textContent = state.exposure.toFixed(2);
+
   const { meta } = data;
   const stats = heightStats(data.heights);
   // Absolute-elevation scenes carry a large constant offset; everything that
@@ -870,7 +1055,11 @@ async function loadAndShow(dir) {
   el('exag').value = String(state.exaggeration);
   updateExaggerationNote();
 
+  el('res').value = String(state.resolution);
   rebuildMesh();
+  refreshEnvironment();
+  updateSunNote();
+  updateWallNote();
   resetView();
   el('loading').hidden = true;
 }
@@ -926,14 +1115,32 @@ function bindUI() {
     // textured and wireframe paths only need the vertices moved.
     if (state.shading === 'height') rebuildMesh();
     else applyExaggerationInPlace();
+    // Exaggeration changes how tall the geometry is, so the shadow frustum
+    // fitted to the old height would clip the top off the new one.
+    state.environment?.updateForExaggeration(state.exaggeration);
   });
   el('res').addEventListener('change', (e) => {
     state.resolution = parseInt(e.target.value, 10);
     rebuildMesh();
+    refreshEnvironment();
   });
   el('invalid').addEventListener('change', (e) => {
     state.invalidPolicy = e.target.value;
     rebuildMesh();
+    refreshEnvironment();
+  });
+  el('exposure').addEventListener('input', (e) => {
+    state.exposure = parseFloat(e.target.value);
+    state.renderer.toneMappingExposure = state.exposure;
+    el('exposure-value').textContent = state.exposure.toFixed(2);
+    // Fog is stored pre-tone-map, so its linear value depends on exposure.
+    state.environment?.onExposureChanged();
+  });
+  el('walls').addEventListener('change', (e) => {
+    state.walls = e.target.value === 'on';
+    rebuildMesh();
+    refreshEnvironment();
+    updateWallNote();
   });
   el('shading').addEventListener('change', (e) => {
     state.shading = e.target.value;
@@ -999,13 +1206,17 @@ async function main() {
   state.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   state.renderer.setSize(window.innerWidth, window.innerHeight);
   state.renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // Filmic tone mapping instead of clipping: a lit sky and a sunlit slope both
+  // exceed 1.0 in linear light, and clamping them flattens every highlight to
+  // the same white. Exposure is a knob because the right value depends on the
+  // scene's own albedo -- snow and desert sand are not the same picture.
+  state.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  state.renderer.toneMappingExposure = state.exposure;
 
   state.scene = new THREE.Scene();
-  state.scene.background = new THREE.Color(0x0f1216);
-  state.scene.add(new THREE.HemisphereLight(0xdfefff, 0x20262e, 2.0));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.5);
-  sun.position.set(-1, 2, 1.2);
-  state.scene.add(sun);
+  // Sky, sun, shadows and fog. Purely cosmetic and self-contained; see
+  // js/environment.js.
+  state.environment = new Environment(state.scene, state.renderer);
 
   state.camera = new THREE.PerspectiveCamera(
     55, window.innerWidth / window.innerHeight, 0.5, 200000);
@@ -1028,6 +1239,10 @@ async function main() {
   // Exposed for the headless harness, which measures FPS and verifies that the
   // texture lines up with the mesh.
   window.__viewer = state;
+  window.__THREE__ = THREE;  // harness only
+  // Harness only: rebuild after poking state, so a screenshot run can compare
+  // wall settings without driving the UI.
+  window.__viewer.__rebuild = () => { rebuildMesh(); refreshEnvironment(); updateWallNote(); };
 
   // Lazily exposed so the headless harness can verify texture alignment
   // without the viewer paying for it on every load.

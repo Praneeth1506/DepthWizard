@@ -1185,6 +1185,62 @@ structure not" rather than as the best result in the table.
 
 ---
 
+### 5.3 No permissively-licensed pretrained aerial segmentation model exists [VERIFIED 2026-09-28]
+
+Stage 3's wall extrusion needs a land-cover mask: buildings get extruded,
+canopy stays rounded, water stays flat (&sect;4.10). The intended source was
+**GeoSeg / UNetFormer with LoveDA weights**. It is not usable, and the search
+for a substitute failed on licensing rather than on quality. Recording it
+because it is the justification for training our own head.
+
+**GeoSeg publishes no trained LoveDA segmentation weights.** The repository's
+README carries exactly two weights links, both under the heading *"Pretrained
+Weights of Backbones"*: a Google Drive folder holding `rest_lite.pth` and
+`stseg_{base,small,tiny}.pth`, and a Baidu Disk mirror. Those are encoders, and
+not even the `swsl_resnet18` that the LoveDA config actually uses &mdash; that
+one is pulled from timm at runtime. The README's LoveDA entry links to a CodaLab
+*competition*, not a checkpoint; its reported mIoU figures are reproduction
+results. Obtaining a LoveDA-trained UNetFormer means downloading LoveDA
+(registration) and training 30 epochs.
+
+**The code is GPL-3.0**, which matters more than it first appears. Using it
+locally imposes nothing, but *distributing* a work that incorporates it obliges
+the whole thing to be GPL-3.0. Cloned to `external/geoseg` (gitignored, nothing
+added to `requirements.txt`, never imported into `src/`), following the
+RDAH-Net precedent, so that obligation never triggers. Audited before execution:
+no `urllib`/`requests`/`wget`, no `subprocess`, no `os.system`, no `eval`/`exec`,
+no `pickle.load`.
+
+**LoveDA itself is CC BY-NC-SA 4.0**, stating that images and annotations *"can
+be used for academic purposes only, but any commercial use is prohibited"*.
+Weights trained on it inherit that character. Acceptable for a student
+submission with attribution; it must not be presented otherwise.
+
+**Substitutes on HuggingFace were checked and rejected:**
+
+| Model | Licence | Format | Verdict |
+|---|---|---|---|
+| `wu-pr-gw/segformer-b2-finetuned-with-LoveDA` | **none stated** | pickle | 2067 downloads, no model card |
+| `geobase/building-footprint-segmentation` | **none stated** | pickle | |
+| `keremberke/yolov8m-building-segmentation` | **none stated** | pickle | 1676 downloads |
+| `lightning-uq-box/loveda_det_resnet18` | MIT | pickle | 0 downloads, unvetted |
+| `torchgeo/umbra_gec_unet_effb4_openearthmap_sar` | CC-BY-4.0 | pickle | **SAR**, wrong modality |
+
+**An unlicensed upload is worse than an academic-use-only one, not better:**
+there is no grant of rights at all, the provenance is anonymous, and
+`pytorch_model.bin` is a pickle that executes arbitrary code on load. Taking one
+would have contradicted the standard applied everywhere else in this project.
+TorchGeo publishes *backbones* rather than segmentation decoders, so it does not
+close the gap either.
+
+**Decision: train a segmentation head on GAMUS's own labels** (&sect;5.4).
+GAMUS is CC-BY-4.0 and already in use, its six classes map onto the renderer's
+needs with no cross-dataset guesswork, it is domain-matched to the evaluation
+imagery, and &mdash; the deciding point &mdash; a trained model works on
+arbitrary uploaded imagery, which ground-truth labels never can.
+
+---
+
 ## 6. Full Reading List (all papers, status noted)
 
 | Paper | Role in this project | Status |

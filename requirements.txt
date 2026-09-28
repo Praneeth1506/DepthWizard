@@ -26,6 +26,12 @@ PyYAML==6.0.3
 # command gives a teammate a working checkout including the test suite.
 pytest==9.1.1
 
+# Solar geometry for the viewer's cosmetic sun position (src/webapp/sun.py).
+# Pure Python, 38 KB, no dependencies of its own. Used only for lighting: no
+# reported number depends on it, and a scene whose sun cannot be placed falls
+# back to a fixed angle rather than failing.
+astral==3.2
+
 # Interactive visualization platform (src/webapp/). Not needed to run Stage 1,
 # Stage 2 or the validation harness from the command line.
 fastapi==0.141.1

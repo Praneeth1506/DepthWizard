@@ -46,6 +46,37 @@ __all__ = ["export_scene", "main"]
 SCENE_SCHEMA_VERSION = "1.0"
 
 
+def _scene_lighting(
+    georeferencing: dict[str, Any] | None, width: int, height: int
+) -> dict[str, Any] | None:
+    """Return the cosmetic lighting block for a scene, or ``None``.
+
+    Kept behind a local import and a broad except: a missing ``astral``, or a
+    checkout without the platform package, must degrade to the viewer's fixed
+    fallback sun rather than stop a scene being exported. Lighting is the least
+    important thing this function could fail at.
+
+    Args:
+        georeferencing: The scene's ``{"crs", "transform"}`` block, or ``None``.
+        width: Raster width in pixels.
+        height: Raster height in pixels.
+
+    Returns:
+        The lighting block, or ``None`` when unavailable or not georeferenced.
+    """
+    try:
+        import sys
+
+        src = str(Path(__file__).resolve().parents[1] / "src")
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        from webapp.sun import lighting_for_scene
+
+        return lighting_for_scene(georeferencing, width, height)
+    except Exception:  # noqa: BLE001 - cosmetic; never block an export
+        return None
+
+
 def export_scene(
     height_path: Path,
     texture_path: Path,
@@ -58,6 +89,7 @@ def export_scene(
     pixel_size_m: float | None = None,
     accuracy_context: dict[str, Any] | None = None,
     georeferencing: dict[str, Any] | None = None,
+    class_mask: Any = None,
 ) -> dict[str, Any]:
     """Write a viewer scene from a height raster and a texture.
 
@@ -89,6 +121,12 @@ def export_scene(
         accuracy_context: Optional measured error for this scene (e.g. RMSE
             against a reference), shown beside measurements so a reading is not
             presented as exact.
+        class_mask: Optional per-pixel land-cover class ids, same shape as the
+            heights. Written as raw uint8 beside them and declared in
+            ``scene.json``. The viewer uses it to decide which height
+            discontinuities become walls -- buildings yes, tree canopy no. This
+            is the seam a segmentation model plugs into; nothing here produces
+            or interprets classes, it only carries them.
         georeferencing: Optional ``{"crs": ..., "transform": [a, b, c, d, e, f]}``
             from the source raster, recorded so the scene can later be written
             back out as a GeoTIFF that lands in the right place. Omitted for
@@ -158,6 +196,12 @@ def export_scene(
         label_coverage = {int(v): int(c) for v, c in zip(values, counts, strict=True)}
 
     (output_dir / "height.bin").write_bytes(heights.astype("<f4").tobytes())
+    if class_mask is not None:
+        if class_mask.shape != heights.shape:
+            raise ValueError(
+                f"class_mask {class_mask.shape} must match heights {heights.shape}")
+        (output_dir / "class_mask.bin").write_bytes(
+            class_mask.astype("uint8").tobytes())
 
     scene: dict[str, Any] = {
         "schema_version": SCENE_SCHEMA_VERSION,
@@ -173,6 +217,15 @@ def export_scene(
         # Present only when the source raster actually carried it. Absence here
         # is meaningful: it is what makes the exported GeoTIFF state no CRS.
         "georeferencing": georeferencing,
+        # Cosmetic sun position for the viewer's shadows, real for this ground
+        # when the scene is georeferenced and absent otherwise. It lights the
+        # surface; it says nothing about how good the surface is. See
+        # src/webapp/sun.py for the honesty boundary this sits behind.
+        # Present only when a land-cover mask was supplied. Absence is the
+        # normal case and means the viewer walls every qualifying edge.
+        "class_mask_file": "class_mask.bin" if class_mask is not None else None,
+        "lighting": _scene_lighting(
+            georeferencing, int(heights.shape[1]), int(heights.shape[0])),
         "is_metric": units == "metres",
         "height_file": "height.bin",
         "height_dtype": "float32-le",
