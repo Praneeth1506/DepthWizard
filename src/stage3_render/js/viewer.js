@@ -518,6 +518,13 @@ function stopFlight() {
   state.flightTime = 0;
   const restore = state.flightRestore;
   state.flightRestore = null;
+  // Damping keeps a residual rotation in OrbitControls that its next update
+  // applies wherever the camera happens to be. Drained with damping off (which
+  // zeroes the deltas) *before* the pose is restored, Esc puts the camera back
+  // exactly; left in, it landed 4.2 units away from where the flight started.
+  const damping = state.orbit.enableDamping;
+  state.orbit.enableDamping = false;
+  state.orbit.update();
   if (restore) {
     state.camera.position.copy(restore.position);
     state.camera.quaternion.copy(restore.quaternion);
@@ -530,6 +537,7 @@ function stopFlight() {
   } else {
     state.orbit.enabled = state.mode === 'orbit' && state.tool === 'off';
   }
+  state.orbit.enableDamping = damping;
   el('fly-play').disabled = false;
   el('fly-stop').disabled = true;
   el('fly-record').disabled = false;
