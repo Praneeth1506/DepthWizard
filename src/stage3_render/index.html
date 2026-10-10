@@ -49,6 +49,18 @@
   kbd { background: #161b22; border: 1px solid var(--line); border-bottom-width: 2px;
     border-radius: 4px; padding: 1px 5px; font: 11px ui-monospace, monospace; }
   .note { color: var(--warn); font-size: 11px; margin-top: 8px; line-height: 1.4; }
+  /* Expected-error legend. One row per land-cover class, each carrying its own
+     measured figure -- the quantity is per class, so a continuous bar would
+     imply values between classes that were never measured. */
+  #err-legend { margin-top: 8px; }
+  .err-title { font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+    color: var(--muted); margin-bottom: 4px; }
+  .err-row { display: flex; align-items: center; gap: 6px; font-size: 12px;
+    padding: 1px 0; }
+  .err-swatch { width: 14px; height: 14px; border-radius: 3px; flex: none;
+    border: 1px solid rgba(255,255,255,.35); }
+  .err-value { margin-left: auto; }
+  .err-prov, .err-caveat { margin-top: 6px; line-height: 1.4; }
   .muted { color: var(--muted); font-size: 11px; }
   #loading { position: fixed; inset: 0; display: grid; place-items: center;
     background: var(--bg); z-index: 20; text-align: center; }
@@ -142,6 +154,15 @@
   <div id="measure-list"></div>
   <button id="measure-clear" class="ghost" hidden>Clear measurements</button>
   <div id="accuracy-note" class="note" hidden></div>
+  <div id="scene-error-caveat" class="note" hidden></div>
+  <div id="class-context" class="note" hidden></div>
+
+  <h2>Expected error</h2>
+  <div class="modes">
+    <button id="err-toggle" aria-pressed="false">Show expected error</button>
+  </div>
+  <div class="muted" id="err-note" style="margin-top:6px"></div>
+  <div id="err-legend" hidden></div>
 
   <h2>Mesh</h2>
   <label for="res">Resolution (vertices per axis)</label>

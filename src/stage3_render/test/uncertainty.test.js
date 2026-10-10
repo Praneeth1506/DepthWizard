@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   NO_DATA_COLOUR, RAMP, caveats, cityForScene, classError, classNames,
-  errorDisplay, measurementContext, provenanceLine, rampColour,
+  errorDisplay, measurementContext, provenanceLine, rampColour, sceneCaveats,
 } from '../js/uncertainty.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -151,9 +151,18 @@ test('caveats come from the file, and a missing key is skipped not faked', () =>
     assert.ok(Object.values(DATA.provenance.caveats).includes(sentence),
       `"${sentence}" is not in the data file`);
   });
-  // The capture-time caveat is the one that says a moving object cannot be
-  // validated at all; it must reach a scene in a measured city.
-  assert.ok(display.caveats.includes(DATA.provenance.caveats.capture_time));
+  // The per-class caveats qualify per-class figures. The two sentences about
+  // what a scene-wide number cannot tell you go beside that number instead.
+  assert.ok(!display.caveats.includes(DATA.provenance.caveats.capture_time));
+});
+
+test('the scene-level caveats carry the two things an RMSE cannot tell you', () => {
+  const parts = sceneCaveats(DATA);
+  assert.deepEqual(parts, [DATA.provenance.caveats.scene_average,
+    DATA.provenance.caveats.capture_time]);
+  // The point of the second one: a moving or temporary object is unvalidated.
+  assert.match(parts[1], /moving or temporary/);
+  assert.deepEqual(sceneCaveats(null), []);
 });
 
 test('class names and cities are read from the file, never assumed', () => {

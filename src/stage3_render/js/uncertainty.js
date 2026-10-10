@@ -120,6 +120,21 @@ export function caveats(data, keys) {
 }
 
 /**
+ * What a scene-wide error figure cannot tell you.
+ *
+ * Shown beside the scene's own RMSE rather than beside the per-class figures,
+ * because it qualifies that number: an average over a whole scene says
+ * nothing about one object, and an object that moved between the reference
+ * survey and the photograph was never validated at all.
+ *
+ * @param {object|null} data The parsed class-error file.
+ * @returns {string[]} The sentences the file supplies, in reading order.
+ */
+export function sceneCaveats(data) {
+  return caveats(data, ['scene_average', 'capture_time']);
+}
+
+/**
  * One line naming where the figures came from.
  *
  * @param {object|null} data The parsed class-error file.
@@ -203,15 +218,18 @@ export function errorDisplay(meta, data, options = {}) {
   });
 
   const measured = entries.filter((e) => !e.insufficient).map((e) => e.rmse);
-  const range = measured.length
-    ? { min: Math.min(...measured), max: Math.max(...measured) } : null;
+  // Anchored at zero rather than at the smallest class present, so the ramp
+  // position means something on its own: a class twice as far along the ramp
+  // has twice the typical error. Stretching the lightest class to the ramp's
+  // pale end also made three classes within a metre of each other look
+  // identical on screen.
+  const range = measured.length ? { min: 0, max: Math.max(...measured) } : null;
   entries.forEach((entry) => {
     if (entry.insufficient || !range) {
       entry.colour = NO_DATA_COLOUR;
       return;
     }
-    const span = range.max - range.min;
-    entry.colour = rampColour(span > 0 ? (entry.rmse - range.min) / span : 0.5);
+    entry.colour = rampColour(range.max > 0 ? entry.rmse / range.max : 0.5);
   });
 
   return {
@@ -223,10 +241,12 @@ export function errorDisplay(meta, data, options = {}) {
     borrowed: !city,
     provenance: provenanceLine(data, city),
     entries,
+    // Only what qualifies these per-class figures. The two sentences about
+    // what a scene-wide average cannot tell you belong beside the scene's own
+    // RMSE, which is a different number in a different part of the panel.
     caveats: caveats(data, city
-      ? ['not_a_confidence', 'scene_average', 'capture_time', 'coverage', 'sample']
-      : ['borrowed_region', 'resolution', 'not_a_confidence', 'scene_average',
-        'coverage', 'sample']),
+      ? ['not_a_confidence', 'coverage', 'sample']
+      : ['borrowed_region', 'resolution', 'not_a_confidence', 'coverage', 'sample']),
     range,
   };
 }

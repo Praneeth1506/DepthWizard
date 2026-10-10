@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { Environment, exposureForTexture } from './environment.js';
 import { planFlight, sampleFlight } from './flythrough.js';
 import { accuracyNote } from './accuracy.js';
+import { errorDisplay, measurementContext, sceneCaveats } from './uncertainty.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
@@ -66,6 +67,9 @@ const state = {
   flight: null, flightTime: 0, flightDuration: 36, flightRestore: null,
   recorder: null,
   wallMode: 'footprint',
+  // Expected-error overlay. `classError` is the measured file, fetched once;
+  // `errorDisplay` is what may be shown for the scene now loaded.
+  classError: null, errorDisplay: null, errorOverlay: null, errorOn: false,
 };
 
 /**
@@ -156,6 +160,9 @@ function rebuildMesh() {
   state.mesh.castShadow = true;
   state.mesh.receiveShadow = true;
   state.scene.add(state.mesh);
+
+  // The overlay shares this geometry, so a rebuild invalidates it.
+  refreshErrorOverlay();
 
   state.lastBuild = built;
   state.spacing = spacingFor(meta, built.gridWidth);
@@ -630,7 +637,32 @@ function overlayLines() {
   if (!el('relative-note').hidden) lines.push(strip(el('relative-note').innerHTML));
   if (state.accuracyNote) lines.push(strip(state.accuracyNote));
   if (!el('mask-note').hidden) lines.push(strip(el('mask-note').innerHTML));
+  if (state.errorOn && state.errorDisplay) {
+    // A clip recorded with the tint on carries a colour the viewer must be
+    // able to read. The words come with it or the colour means nothing.
+    lines.push(state.errorDisplay.provenance);
+    state.errorDisplay.caveats.forEach((c) => lines.push(c));
+  }
   return lines.filter(Boolean);
+}
+
+/**
+ * The legend rows to burn into a recording, read off the rendered legend.
+ *
+ * Taken from the DOM rather than from state for the same reason the caption
+ * is: whatever a viewer can read on screen is exactly what the file carries,
+ * and there is no second place where the wording could drift.
+ *
+ * @returns {{label: string, value: string, colour: string}[]} Rows, empty
+ *   when the overlay is off.
+ */
+function overlayLegend() {
+  if (!state.errorOn) return [];
+  return [...document.querySelectorAll('#err-legend .err-row')].map((row) => ({
+    label: row.dataset.label,
+    value: row.dataset.value,
+    colour: `rgb(${row.dataset.colour})`,
+  }));
 }
 
 /**
@@ -679,6 +711,299 @@ function drawOverlay(ctx, w, h, lines) {
     ctx.fillStyle = entry.head ? '#ffffff' : 'rgba(233, 238, 245, 0.95)';
     ctx.fillText(entry.text, x + pad, y + pad + i * lh);
   });
+}
+
+/**
+ * Draw the error legend onto a recording frame.
+ *
+ * Top right, clear of the caption. Swatch, class, figure -- the same three
+ * things the panel shows, because a tinted clip without its key is a picture
+ * of some colours.
+ *
+ * @param {CanvasRenderingContext2D} ctx Target context.
+ * @param {number} w Frame width.
+ * @param {number} h Frame height.
+ * @param {{label: string, value: string, colour: string}[]} rows Legend rows.
+ * @param {string} title Heading for the plate.
+ * @returns {void}
+ */
+function drawLegend(ctx, w, h, rows, title) {
+  if (!rows.length) return;
+  const size = Math.max(13, Math.round(h / 52));
+  const pad = Math.round(size * 0.9);
+  const lh = Math.round(size * 1.5);
+  const swatch = Math.round(size * 0.95);
+
+  ctx.font = `600 ${size}px -apple-system, Segoe UI, Helvetica, Arial, sans-serif`;
+  let textWidth = ctx.measureText(title).width;
+  ctx.font = `${size}px -apple-system, Segoe UI, Helvetica, Arial, sans-serif`;
+  rows.forEach((row) => {
+    textWidth = Math.max(textWidth,
+      swatch + pad + ctx.measureText(`${row.label}   ${row.value}`).width);
+  });
+
+  const boxW = textWidth + pad * 2;
+  const boxH = (rows.length + 1) * lh + pad * 2;
+  const x = w - boxW - pad;
+  const y = pad;
+  ctx.fillStyle = 'rgba(12, 16, 22, 0.78)';
+  ctx.fillRect(x, y, boxW, boxH);
+  ctx.textBaseline = 'top';
+  ctx.font = `600 ${size}px -apple-system, Segoe UI, Helvetica, Arial, sans-serif`;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(title, x + pad, y + pad);
+  ctx.font = `${size}px -apple-system, Segoe UI, Helvetica, Arial, sans-serif`;
+  rows.forEach((row, i) => {
+    const top = y + pad + (i + 1) * lh;
+    ctx.fillStyle = row.colour;
+    ctx.fillRect(x + pad, top + 2, swatch, swatch);
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.strokeRect(x + pad + 0.5, top + 2.5, swatch, swatch);
+    ctx.fillStyle = 'rgba(233, 238, 245, 0.95)';
+    ctx.fillText(`${row.label}   ${row.value}`, x + pad + swatch + pad * 0.7, top);
+  });
+}
+
+/**
+ * How strongly the error tint covers the photograph.
+ *
+ * Enough to read the classes apart, little enough that the imagery stays
+ * recognisable underneath -- the tint is an annotation of the photograph, not
+ * a replacement for it.
+ */
+const ERROR_TINT_OPACITY = 0.62;
+
+/**
+ * Fetch the measured validation results, once per page.
+ *
+ * A failure is not an error state: the viewer simply has no figures to show
+ * and says so. Inventing a fallback here would be the whole thing this
+ * feature exists to avoid.
+ *
+ * @returns {Promise<void>}
+ */
+async function loadClassError() {
+  try {
+    const response = await fetch('./data/class_error.json');
+    state.classError = response.ok ? await response.json() : null;
+  } catch (error) {
+    console.warn('No measured class-error file; the overlay stays unavailable.', error);
+    state.classError = null;
+  }
+}
+
+/**
+ * Which land-cover classes the loaded scene's mask actually contains.
+ *
+ * @returns {number[]} Sorted class ids, excluding unlabeled (0).
+ */
+function classesInScene() {
+  const mask = state.data && state.data.classMask;
+  if (!mask) return [];
+  const seen = new Set();
+  // Every 16th pixel: a class covering less than ~6% of one row would be too
+  // small to tint legibly anyway, and a full scan of 1M pixels runs on every
+  // scene load.
+  for (let i = 0; i < mask.length; i += 16) seen.add(mask[i]);
+  return [...seen].filter((id) => id > 0).sort((a, b) => a - b);
+}
+
+/**
+ * Recompute what the expected-error control may offer for this scene.
+ *
+ * @returns {void}
+ */
+function refreshErrorDisplay() {
+  const meta = state.data ? state.data.meta : null;
+  const hasMask = Boolean(state.data && state.data.classMask && state.useMask);
+  state.errorDisplay = errorDisplay(meta, state.classError, {
+    hasMask, classesPresent: classesInScene(),
+  });
+  const display = state.errorDisplay;
+  el('err-toggle').disabled = !display.available;
+  if (!display.available && state.errorOn) setErrorOverlay(false);
+  el('err-note').textContent = display.available ? display.provenance : display.reason;
+  renderErrorLegend();
+  renderSceneErrorCaveat();
+  updateClassContext();
+}
+
+/**
+ * Draw the legend: one row per class in this scene, with its own figure.
+ *
+ * The legend is per class rather than a continuous bar because the quantity
+ * is per class: there is no measured value between "road" and "tree".
+ *
+ * @returns {void}
+ */
+function renderErrorLegend() {
+  const host = el('err-legend');
+  const display = state.errorDisplay;
+  if (!display || !display.available || !state.errorOn) {
+    host.hidden = true;
+    host.innerHTML = '';
+    return;
+  }
+  const rows = display.entries.map((entry) => {
+    const swatch = `rgb(${entry.colour.join(',')})`;
+    const value = entry.insufficient
+      ? '<span class="idx">not enough validation data</span>'
+      : `<b>${entry.rmse.toFixed(2)} m</b>`;
+    return `<div class="err-row" data-label="${entry.name}" data-value="${
+      entry.insufficient ? 'not enough validation data' : `${entry.rmse.toFixed(2)} m`
+    }" data-colour="${entry.colour.join(',')}">
+        <span class="err-swatch" style="background:${swatch}"></span>
+        <span>${entry.name}</span><span class="err-value">${value}</span>
+      </div>`;
+  }).join('');
+  host.hidden = false;
+  // The provenance line is already above the legend, on the control itself.
+  host.innerHTML = `<div class="err-title">Typical error by land cover</div>${rows}`
+    + display.caveats.map((c) => `<div class="idx err-caveat">${c}</div>`).join('');
+}
+
+/**
+ * State the two things a scene-level RMSE cannot tell you.
+ *
+ * Shown beside the scene's accuracy figure, in the measured file's own words.
+ *
+ * @returns {void}
+ */
+function renderSceneErrorCaveat() {
+  const box = el('scene-error-caveat');
+  const parts = sceneCaveats(state.classError);
+  // Shown only when the figure it qualifies is on screen: the accuracy note
+  // appears with a measuring tool, and a caveat with nothing to qualify reads
+  // as a warning about the scene itself.
+  const show = Boolean(state.accuracyNote) && state.tool !== 'off' && parts.length > 0;
+  box.hidden = !show;
+  box.textContent = show ? parts.join(' ') : '';
+}
+
+/**
+ * Build the tint texture: one texel per raster pixel, coloured by class.
+ *
+ * @returns {THREE.DataTexture|null} The texture, or null without a mask.
+ */
+function buildErrorTexture() {
+  const display = state.errorDisplay;
+  const mask = state.data && state.data.classMask;
+  if (!display || !display.available || !mask) return null;
+  const { width, height } = state.data.meta;
+  const colours = new Map(display.entries.map((e) => [e.id, e.colour]));
+  const pixels = new Uint8Array(width * height * 4);
+  for (let row = 0; row < height; row += 1) {
+    // The photo texture is uploaded flipped (the loader's default), so the
+    // tint has to be written bottom-up to land on the same ground.
+    const src = (height - 1 - row) * width;
+    const dst = row * width;
+    for (let col = 0; col < width; col += 1) {
+      const colour = colours.get(mask[src + col]);
+      const o = (dst + col) * 4;
+      if (!colour) continue;                 // unlabeled: left fully transparent
+      pixels[o] = colour[0];
+      pixels[o + 1] = colour[1];
+      pixels[o + 2] = colour[2];
+      pixels[o + 3] = 255;
+    }
+  }
+  const texture = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat);
+  // Nearest: a class boundary is a boundary, not a gradient, and interpolating
+  // between two classes' colours would invent an error value between them.
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Add or remove the tinted skin over the terrain.
+ *
+ * The overlay is a second mesh sharing the terrain's own geometry buffer, so
+ * it costs no extra vertices and cannot drift out of alignment with the
+ * surface. Nothing about the terrain mesh, its material or its geometry is
+ * touched, which is what makes turning the overlay off restore the original
+ * view exactly rather than approximately.
+ *
+ * @returns {void}
+ */
+function refreshErrorOverlay() {
+  if (state.errorOverlay) {
+    state.scene.remove(state.errorOverlay);
+    for (const material of [state.errorOverlay.material].flat()) {
+      if (material.map) material.map.dispose();
+      material.dispose();
+    }
+    state.errorOverlay = null;
+  }
+  if (!state.errorOn || !state.mesh) return;
+  const texture = buildErrorTexture();
+  if (!texture) return;
+
+  const skin = new THREE.MeshBasicMaterial({
+    map: texture, transparent: true, opacity: ERROR_TINT_OPACITY,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1, side: THREE.FrontSide,
+  });
+  // Walls carry the terrain's UVs only incidentally; tinting them would sample
+  // the mask at whatever those happen to be. They are left alone, and the
+  // group split the terrain mesh already uses makes that a one-line choice.
+  const hidden = new THREE.MeshBasicMaterial({ visible: false });
+  const groups = state.mesh.geometry.groups.length;
+  const overlay = new THREE.Mesh(state.mesh.geometry,
+    groups > 1 ? [skin, hidden] : skin);
+  overlay.frustumCulled = false;
+  overlay.renderOrder = 2;
+  overlay.castShadow = false;
+  overlay.receiveShadow = false;
+  state.errorOverlay = overlay;
+  state.scene.add(overlay);
+}
+
+/**
+ * Turn the expected-error overlay on or off.
+ *
+ * @param {boolean} on Whether to show it.
+ * @returns {void}
+ */
+function setErrorOverlay(on) {
+  state.errorOn = on && Boolean(state.errorDisplay && state.errorDisplay.available);
+  el('err-toggle').setAttribute('aria-pressed', String(state.errorOn));
+  el('err-toggle').textContent = state.errorOn
+    ? 'Hide expected error' : 'Show expected error';
+  refreshErrorOverlay();
+  renderErrorLegend();
+}
+
+/**
+ * Say what land cover a measured point sits on, and what that class's
+ * measured error is.
+ *
+ * This is context for a number the user just took, never a correction to it:
+ * the measurement itself is unchanged, and the figure quoted here is a
+ * whole-scene average for that class elsewhere.
+ *
+ * @returns {void}
+ */
+function updateClassContext() {
+  const box = el('class-context');
+  const display = state.errorDisplay;
+  const mask = state.data && state.data.classMask;
+  const last = [...state.measurements].reverse().find((m) => m.tool === 'height');
+  const cell = state.pending || (last ? last.b : null);
+  if (!display || !display.available || !mask || !cell) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  const { width } = state.data.meta;
+  const id = mask[cell.row * width + cell.col];
+  const context = measurementContext(display, id);
+  box.hidden = false;
+  box.innerHTML = `Land cover at this point: <b>${context.name}</b>.`
+    + (context.lines.length ? `<br>${context.lines.join('<br>')}` : '');
 }
 
 /** Recording defaults. All three are overridable from the console for a
@@ -740,6 +1065,9 @@ async function recordFlight() {
   frame.height = height;
   const ctx = frame.getContext('2d');
   const caption = overlayLines();
+  const legend = overlayLegend();
+  const legendTitle = state.errorOn
+    ? (el('err-legend').querySelector('.err-title')?.textContent || '') : '';
 
   // captureStream(0) means "only the frames I ask for", which is what makes
   // the result independent of how fast this machine renders.
@@ -769,6 +1097,7 @@ async function recordFlight() {
       // not need preserveDrawingBuffer, which costs throughput).
       ctx.drawImage(canvas, 0, 0, width, height);
       drawOverlay(ctx, width, height, caption);
+      drawLegend(ctx, width, height, legend, legendTitle);
       if (typeof track.requestFrame === 'function') track.requestFrame();
       // Paced to a deadline, not to whatever the last frame cost. A captured
       // frame is stamped with the wall-clock time it was requested, so the
@@ -1008,6 +1337,7 @@ function onMeasureClick(event) {
     state.pending = cell;
     drawMarkers();
     updateReadout();
+    updateClassContext();
     return;
   }
   const meta = state.data.meta;
@@ -1019,6 +1349,7 @@ function onMeasureClick(event) {
   drawMarkers();
   renderMeasurements();
   updateReadout();
+  updateClassContext();
 }
 
 /**
@@ -1282,10 +1613,12 @@ function showAccuracyNote() {
   const slope = state.tool === 'slope' ? SLOPE_UNVALIDATED : '';
   if ((!state.accuracyNote && !slope) || state.tool === 'off') {
     note.hidden = true;
+    renderSceneErrorCaveat();
     return;
   }
   note.hidden = false;
   note.innerHTML = [state.accuracyNote, slope].filter(Boolean).join('<br><br>');
+  renderSceneErrorCaveat();
 }
 
 /** Render loop. @returns {void} */
@@ -1476,6 +1809,12 @@ async function loadAndShow(dir) {
   state.wallMode = 'footprint';
   el('walls').value = state.walls ? 'footprint' : 'off';
   el('res').value = String(state.resolution);
+  // Availability is decided before the mesh is built, so a scene that cannot
+  // offer the overlay never builds one -- and the control says why instead of
+  // disappearing.
+  state.errorOn = false;
+  refreshErrorDisplay();
+  setErrorOverlay(false);
   rebuildMesh();
   refreshEnvironment();
   updateSunNote();
@@ -1571,6 +1910,7 @@ function bindUI() {
     state.shading = e.target.value;
     rebuildMesh();
   });
+  el('err-toggle').addEventListener('click', () => setErrorOverlay(!state.errorOn));
 
   for (const tool of ['off', 'height', 'slope']) {
     el(`tool-${tool}`).addEventListener('click', () => setTool(tool));
@@ -1578,6 +1918,7 @@ function bindUI() {
   el('measure-clear').addEventListener('click', () => {
     state.measurements = [];
     state.pending = null;
+    updateClassContext();
     el('labels').innerHTML = '';
     drawMarkers();
     renderMeasurements();
@@ -1695,6 +2036,10 @@ async function main() {
 
   const dir = await populateScenes();
   if (!dir) throw new Error('No scenes found. Export one with tools/export_for_viewer.py.');
+  // Fetched before the first scene so the control is right on the first frame
+  // rather than after a flicker. A failure leaves it null, which reads as
+  // "no measured results available" rather than as a broken feature.
+  await loadClassError();
   await loadAndShow(dir);
   animate();
 }
