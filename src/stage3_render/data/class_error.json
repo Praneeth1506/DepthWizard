@@ -1,0 +1,1033 @@
+{
+  "schema_version": "1.0",
+  "created_utc": "2026-10-10T17:20:15.561321+00:00",
+  "provenance": {
+    "created_utc": "2026-10-10T17:20:15.563459+00:00",
+    "produced_by": "tools/measure_class_error.py",
+    "pipeline": "Stage 1 Depth Anything V2 -> Tier C GCP -> validation harness",
+    "stage1": {
+      "model_id": "depth-anything/Depth-Anything-V2-Large-hf",
+      "model_size": "large",
+      "huggingface_repo": "depth-anything/Depth-Anything-V2-Large-hf",
+      "huggingface_revision_sha": "7581137eff8d4e94f6e796d3baea0e9fa79b22d2",
+      "huggingface_revision_source": "transformers DepthAnythingConfig._commit_hash",
+      "parameter_count": 335315649,
+      "architecture": [
+        "DepthAnythingForDepthEstimation"
+      ],
+      "backbone": "dinov2",
+      "depth_convention": "relative_inverse_depth; unitless; larger = nearer the sensor = higher elevation for nadir imagery; valid only up to an arbitrary per-image affine transform; NOT metric",
+      "tile_resample": {
+        "mode": "bicubic",
+        "align_corners": false
+      },
+      "image_processor": {
+        "size": "SizeDict(height=518, width=518, longest_edge=None, shortest_edge=None, max_height=None, max_width=None, min_pixels=None, max_pixels=None)",
+        "do_resize": true,
+        "keep_aspect_ratio": true,
+        "ensure_multiple_of": 14,
+        "resample": 3,
+        "do_rescale": true,
+        "rescale_factor": 0.00392156862745098,
+        "do_normalize": true,
+        "image_mean": [
+          0.485,
+          0.456,
+          0.406
+        ],
+        "image_std": [
+          0.229,
+          0.224,
+          0.225
+        ],
+        "do_pad": false
+      }
+    },
+    "calibration": {
+      "tier": "C (GCP anchoring)",
+      "n_anchors": 100,
+      "strategy": "stratified",
+      "fitter": "affine"
+    },
+    "ground_truth": {
+      "dataset": "GAMUS",
+      "directory": "sample_data",
+      "quantity": "nDSM (height above ground), not DSM",
+      "pixel_size_m": 0.33,
+      "sensor": "aerial orthophoto",
+      "splits_file": "configs/eval_splits.json"
+    },
+    "tiles": [
+      {
+        "stem": "DC_01_25",
+        "city": "DC",
+        "split": "train",
+        "transform": {
+          "kind": "affine",
+          "coefficients": [
+            0.07256608163938984,
+            4.853537874009612
+          ],
+          "n_anchors_used": 100,
+          "n_anchors_given": 100,
+          "diagnostics": {
+            "anchor_rmse": 12.1206487141108
+          }
+        },
+        "fallback_reason": null
+      },
+      {
+        "stem": "DC_04_23",
+        "city": "DC",
+        "split": "val",
+        "transform": {
+          "kind": "affine",
+          "coefficients": [
+            0.12399073366346151,
+            3.640025482820208
+          ],
+          "n_anchors_used": 100,
+          "n_anchors_given": 100,
+          "diagnostics": {
+            "anchor_rmse": 9.977814249291127
+          }
+        },
+        "fallback_reason": null
+      },
+      {
+        "stem": "NYC_22835",
+        "city": "NYC",
+        "split": "train",
+        "transform": {
+          "kind": "affine",
+          "coefficients": [
+            0.12301592203373432,
+            -7.403240920917822
+          ],
+          "n_anchors_used": 100,
+          "n_anchors_given": 100,
+          "diagnostics": {
+            "anchor_rmse": 4.0987099961662405
+          }
+        },
+        "fallback_reason": null
+      },
+      {
+        "stem": "NYC_22836",
+        "city": "NYC",
+        "split": "val",
+        "transform": {
+          "kind": "affine",
+          "coefficients": [
+            0.03802035667366149,
+            -0.25816353958070937
+          ],
+          "n_anchors_used": 100,
+          "n_anchors_given": 100,
+          "diagnostics": {
+            "anchor_rmse": 4.297860317022808
+          }
+        },
+        "fallback_reason": null
+      },
+      {
+        "stem": "PHL_0451",
+        "city": "PHL",
+        "split": "train",
+        "transform": {
+          "kind": "affine",
+          "coefficients": [
+            0.029973877979315826,
+            -1.697236829268411
+          ],
+          "n_anchors_used": 100,
+          "n_anchors_given": 100,
+          "diagnostics": {
+            "anchor_rmse": 2.1300533828559085
+          }
+        },
+        "fallback_reason": null
+      },
+      {
+        "stem": "PHL_0496",
+        "city": "PHL",
+        "split": "train",
+        "transform": {
+          "kind": "affine",
+          "coefficients": [
+            0.1280264382273165,
+            -9.814793857011045
+          ],
+          "n_anchors_used": 100,
+          "n_anchors_given": 100,
+          "diagnostics": {
+            "anchor_rmse": 1.7384240854039246
+          }
+        },
+        "fallback_reason": null
+      }
+    ],
+    "cities": [
+      "DC",
+      "NYC",
+      "PHL"
+    ],
+    "class_names": {
+      "0": "unlabeled",
+      "1": "ground",
+      "2": "low-vegetation",
+      "3": "building",
+      "4": "water",
+      "5": "road",
+      "6": "tree"
+    },
+    "caveats": {
+      "not_a_confidence": "These are typical errors (RMSE) measured over whole scenes, not per-pixel confidences and not confidence intervals. They carry no coverage probability: a given pixel may be far better or far worse.",
+      "scene_average": "A scene-wide average says nothing about any one object.",
+      "capture_time": "GAMUS's LiDAR and its photography were captured at different times, so a moving or temporary object -- an aircraft, a parked vehicle -- cannot be validated at all.",
+      "coverage": "A class with too few validated pixels is shown as 'not enough validation data' rather than as a number.",
+      "borrowed_region": "This scene is not one of the cities these figures were measured on, so the values are borrowed and unvalidated for this region.",
+      "resolution": "Measured on aerial orthophotos at 0.33 m per pixel. A scene at a different resolution or from a different sensor was not part of this measurement.",
+      "sample": "Measured on the GAMUS tiles present in the ground-truth directory at the time of the run, not on the whole frozen val split. Each figure's pixel count states the coverage it has."
+    }
+  },
+  "masking": {
+    "rule": {
+      "fill_values": [
+        -5.0
+      ],
+      "mask_tile_min_if_fraction_above": 0.02,
+      "floor_must_be_negative": true,
+      "exclude_unlabeled": true,
+      "mask_negative": false,
+      "exclude_tile_if_masked_fraction_above": 0.2,
+      "min_valid_pixels": 10000
+    },
+    "description": "fill=[-5.0], tile-min-if>2%, drop class 0, floor clause negative-only, exclude tile if >20% invalid ground truth",
+    "total_pixels_removed": {
+      "fill_value": 6375,
+      "fitting_points": 600,
+      "negative": 0,
+      "non_finite": 0,
+      "tile_min_floor": 0,
+      "unlabeled": 531886
+    }
+  },
+  "tiles_evaluated": 6,
+  "tiles_skipped": [],
+  "per_city": {
+    "DC": {
+      "n_tiles": 2,
+      "overall": {
+        "n_pixels": 2090146,
+        "rmse": 10.837072839999614,
+        "mae": 9.336402191119051,
+        "correlation": 0.5344329761542546,
+        "bias": 0.41626210596453456,
+        "pred_mean": 17.09252441564326,
+        "truth_mean": 16.676262309678727,
+        "truth_std": 12.796536402012201,
+        "pred_std": 7.375510342684721
+      },
+      "per_class": {
+        "ground": {
+          "n_pixels": 125992,
+          "rmse": 11.127816928903911,
+          "mae": 11.01739299299301,
+          "correlation": 0.03219645623422301,
+          "bias": 11.010928974821347,
+          "pred_mean": 11.093740675205488,
+          "truth_mean": 0.0828117003841407,
+          "truth_std": 0.7313525403607533,
+          "pred_std": 1.4565265955290152,
+          "n_tiles_containing": 2
+        },
+        "low-vegetation": {
+          "n_pixels": 114270,
+          "rmse": 11.81053283439339,
+          "mae": 11.301214499020439,
+          "correlation": 0.18852739170990382,
+          "bias": 11.301214499020439,
+          "pred_mean": 12.049426279813273,
+          "truth_mean": 0.7482117807928345,
+          "truth_std": 0.972398795166657,
+          "pred_std": 3.4786667165622265,
+          "n_tiles_containing": 2
+        },
+        "building": {
+          "n_pixels": 252716,
+          "rmse": 8.31300657880716,
+          "mae": 7.849441162099508,
+          "correlation": 0.1794271764931922,
+          "bias": 6.5683604325885785,
+          "pred_mean": 12.48391546505156,
+          "truth_mean": 5.91555503246298,
+          "truth_std": 5.097049148789095,
+          "pred_std": 1.81965117903253,
+          "n_tiles_containing": 2
+        },
+        "road": {
+          "n_pixels": 246156,
+          "rmse": 10.5245837404135,
+          "mae": 9.981179243705665,
+          "correlation": 0.37722498209514943,
+          "bias": 6.472309164922823,
+          "pred_mean": 11.723653081659048,
+          "truth_mean": 5.251343916736224,
+          "truth_std": 8.925145442108569,
+          "pred_std": 2.623070067701947,
+          "n_tiles_containing": 2
+        },
+        "tree": {
+          "n_pixels": 1350542,
+          "rmse": 11.189252070809744,
+          "mae": 9.172268269450848,
+          "correlation": 0.269233227915754,
+          "bias": -3.752988170627234,
+          "pred_mean": 19.92001066212391,
+          "truth_mean": 23.672998832751144,
+          "truth_std": 9.605601540503583,
+          "pred_std": 7.639365648406491,
+          "n_tiles_containing": 2
+        }
+      },
+      "insufficient_coverage": {
+        "water": {
+          "n_pixels": 470,
+          "n_tiles_containing": 1,
+          "reason": "below the 100,000-pixel minimum for a reportable per-class metric"
+        }
+      }
+    },
+    "NYC": {
+      "n_tiles": 2,
+      "overall": {
+        "n_pixels": 1565497,
+        "rmse": 4.170400251195107,
+        "mae": 3.2823693408680423,
+        "correlation": 0.423831818693455,
+        "bias": 0.025052696377238226,
+        "pred_mean": 4.0565015596499965,
+        "truth_mean": 4.031448863272757,
+        "truth_std": 4.6026679953691545,
+        "pred_std": 2.062611471307918
+      },
+      "per_class": {
+        "low-vegetation": {
+          "n_pixels": 301873,
+          "rmse": 2.808413653957021,
+          "mae": 2.6463308543385575,
+          "correlation": 0.25974539066355873,
+          "bias": 2.579640552844791,
+          "pred_mean": 3.0080912047162616,
+          "truth_mean": 0.4284506518714704,
+          "truth_std": 0.9965512012954146,
+          "pred_std": 0.812501708954505,
+          "n_tiles_containing": 2
+        },
+        "building": {
+          "n_pixels": 279981,
+          "rmse": 2.5784366522271576,
+          "mae": 1.929863557306619,
+          "correlation": 0.3484052135902843,
+          "bias": -0.08526378108105959,
+          "pred_mean": 7.403745203787379,
+          "truth_mean": 7.4890089848684385,
+          "truth_std": 2.324223060252507,
+          "pred_std": 2.1862824542281443,
+          "n_tiles_containing": 2
+        },
+        "road": {
+          "n_pixels": 485988,
+          "rmse": 3.4390084136126786,
+          "mae": 3.1094894398486823,
+          "correlation": 0.3860370966428693,
+          "bias": 2.075615192231634,
+          "pred_mean": 3.31672902649365,
+          "truth_mean": 1.2411138342620156,
+          "truth_std": 2.9705354619417945,
+          "pred_std": 1.0491407996938202,
+          "n_tiles_containing": 2
+        },
+        "tree": {
+          "n_pixels": 497655,
+          "rmse": 5.885356819402507,
+          "mae": 4.597931979981529,
+          "correlation": 0.18906765824541943,
+          "bias": -3.464962170459153,
+          "pred_mean": 3.5317258218181027,
+          "truth_mean": 6.996687992277255,
+          "truth_std": 4.835920257977097,
+          "pred_std": 1.1994674333131368,
+          "n_tiles_containing": 2
+        }
+      },
+      "insufficient_coverage": {}
+    },
+    "PHL": {
+      "n_tiles": 2,
+      "overall": {
+        "n_pixels": 2096952,
+        "rmse": 2.5532632246829507,
+        "mae": 1.3825910284823215,
+        "correlation": 0.5655164617914641,
+        "bias": -0.20697056694536387,
+        "pred_mean": 1.3137498250676773,
+        "truth_mean": 1.5207203920130414,
+        "truth_std": 3.084737907496216,
+        "pred_std": 1.6821472328555154
+      },
+      "per_class": {
+        "ground": {
+          "n_pixels": 268606,
+          "rmse": 1.0518548130517096,
+          "mae": 0.8626128684428087,
+          "correlation": 0.43417864631837483,
+          "bias": 0.7184954849042171,
+          "pred_mean": 0.9271528835422058,
+          "truth_mean": 0.2086573986379887,
+          "truth_std": 0.793611833406385,
+          "pred_std": 0.6257650693904294,
+          "n_tiles_containing": 2
+        },
+        "low-vegetation": {
+          "n_pixels": 1187495,
+          "rmse": 0.890687090400046,
+          "mae": 0.7476858222737998,
+          "correlation": 0.2740644357579077,
+          "bias": 0.6886703633744667,
+          "pred_mean": 0.7650896784355046,
+          "truth_mean": 0.07641931506103791,
+          "truth_std": 0.3815746283691406,
+          "pred_std": 0.5339867637143264,
+          "n_tiles_containing": 2
+        },
+        "building": {
+          "n_pixels": 148466,
+          "rmse": 1.2469427294431277,
+          "mae": 0.8879231521695851,
+          "correlation": 0.7113789743334581,
+          "bias": 0.08548607515123376,
+          "pred_mean": 6.729689450640264,
+          "truth_mean": 6.64420337548903,
+          "truth_std": 1.4832246137085603,
+          "pred_std": 1.7340401750024963,
+          "n_tiles_containing": 1
+        },
+        "tree": {
+          "n_pixels": 397634,
+          "rmse": 5.5300898422420195,
+          "mae": 4.015408773825485,
+          "correlation": 0.2992662438071157,
+          "bias": -3.7574525589679224,
+          "pred_mean": 1.370993035552594,
+          "truth_mean": 5.1284455945205165,
+          "truth_std": 4.219438517985256,
+          "pred_std": 0.7584702018379137,
+          "n_tiles_containing": 2
+        }
+      },
+      "insufficient_coverage": {
+        "road": {
+          "n_pixels": 94751,
+          "n_tiles_containing": 1,
+          "reason": "below the 100,000-pixel minimum for a reportable per-class metric"
+        }
+      }
+    }
+  },
+  "pooled_all_cities": {
+    "n_tiles": 6,
+    "overall": {
+      "n_pixels": 5752595,
+      "rmse": 7.055554727500912,
+      "mae": 4.789527173829841,
+      "correlation": 0.7554526780980542,
+      "bias": 0.08261682813697309,
+      "pred_mean": 7.793210348123205,
+      "truth_mean": 7.710593519986232,
+      "truth_std": 10.751173958330117,
+      "pred_std": 8.51343746233662
+    },
+    "per_class": {
+      "ground": {
+        "n_pixels": 394598,
+        "rmse": 6.3474820013104,
+        "mae": 4.104953319870158,
+        "correlation": -0.032034801349692804,
+        "bias": 4.004787560032928,
+        "pred_mean": 4.173263429077764,
+        "truth_mean": 0.16847586904483616,
+        "truth_std": 0.7764967806190819,
+        "pred_std": 4.83823888353962,
+        "n_tiles_containing": 4
+      },
+      "low-vegetation": {
+        "n_pixels": 1603638,
+        "rmse": 3.46578546627347,
+        "mae": 1.8571016590501315,
+        "correlation": 0.34058867362911877,
+        "bias": 1.8008467163832136,
+        "pred_mean": 1.991403062866647,
+        "truth_mean": 0.1905563464834338,
+        "truth_std": 0.6360814645482511,
+        "pred_std": 3.116806653287812,
+        "n_tiles_containing": 6
+      },
+      "building": {
+        "n_pixels": 681163,
+        "rmse": 5.358208917606467,
+        "mae": 3.8989652991566084,
+        "correlation": 0.02041340655801156,
+        "bias": 2.4204915886867053,
+        "pred_mean": 9.141605225983092,
+        "truth_mean": 6.721113637296388,
+        "truth_std": 3.580928160094949,
+        "pred_std": 3.2407353232602514,
+        "n_tiles_containing": 5
+      },
+      "road": {
+        "n_pixels": 826895,
+        "rmse": 6.322418449036858,
+        "mae": 4.860669269280317,
+        "correlation": 0.4464428085304408,
+        "bias": 3.190887319879185,
+        "pred_mean": 5.503414415933815,
+        "truth_mean": 2.3125270960546294,
+        "truth_std": 5.717992353760128,
+        "pred_std": 4.4533729608328105,
+        "n_tiles_containing": 5
+      },
+      "tree": {
+        "n_pixels": 2245831,
+        "rmse": 9.401024486840019,
+        "mae": 7.245594359072307,
+        "correlation": 0.7008479983077379,
+        "bias": -3.6899547604907696,
+        "pred_mean": 13.004338037101615,
+        "truth_mean": 16.694292797592386,
+        "truth_std": 11.731617510203634,
+        "pred_std": 10.398144999922584,
+        "n_tiles_containing": 6
+      }
+    },
+    "insufficient_coverage": {
+      "water": {
+        "n_pixels": 470,
+        "n_tiles_containing": 1,
+        "reason": "below the 100,000-pixel minimum for a reportable per-class metric"
+      }
+    },
+    "caveat": "POOLED ACROSS CITIES - READ BEFORE QUOTING. DC, NYC and PHL nDSM rasters use three different conventions (DC has an exact fill floor, NYC has unclipped fractional negatives, PHL has neither). A pooled figure averages three ground-truth conventions and is weighted by whichever city contributed most pixels. Use the per-city numbers as the headline."
+  },
+  "per_tile": [
+    {
+      "stem": "DC_01_25",
+      "city": "DC",
+      "skipped_reason": null,
+      "mask": {
+        "n_total": 1048576,
+        "n_valid": 1048260,
+        "masked_fraction": 0.000301,
+        "invalid_ground_truth_fraction": 0.0,
+        "removed": {
+          "non_finite": 0,
+          "fill_value": 0,
+          "tile_min_floor": 0,
+          "negative": 0,
+          "unlabeled": 216,
+          "fitting_points": 100
+        },
+        "excluded": false,
+        "exclusion_reason": null
+      },
+      "unlabeled_pixels": 216,
+      "overall": {
+        "n_pixels": 1048260,
+        "rmse": 11.865421181778903,
+        "mae": 10.519565764158042,
+        "correlation": 0.1565444984207423,
+        "bias": 0.5661402298902023,
+        "pred_mean": 11.580141419201514,
+        "truth_mean": 11.014001189311312,
+        "truth_std": 11.997137937997797,
+        "pred_std": 1.6259090992696874
+      },
+      "per_class": {
+        "ground": {
+          "n_pixels": 115651,
+          "rmse": 11.07322647011511,
+          "mae": 10.971669931531245,
+          "correlation": 0.02745732918226439,
+          "bias": 10.964715161779946,
+          "pred_mean": 11.04847497506564,
+          "truth_mean": 0.08375981328569387,
+          "truth_std": 0.7408884091183556,
+          "pred_std": 1.3778641150846624
+        },
+        "low-vegetation": {
+          "n_pixels": 88768,
+          "rmse": 10.603749914250164,
+          "mae": 10.474274909221615,
+          "correlation": 0.07300509268000878,
+          "bias": 10.474274909221615,
+          "pred_mean": 11.161801367761766,
+          "truth_mean": 0.6875264585401517,
+          "truth_std": 0.9359715704962781,
+          "pred_std": 1.4313067264759072
+        },
+        "building": {
+          "n_pixels": 206101,
+          "rmse": 8.35727115103838,
+          "mae": 7.964254903151199,
+          "correlation": 0.13159998628026987,
+          "bias": 7.093924221509371,
+          "pred_mean": 12.224879605894548,
+          "truth_mean": 5.130955384385177,
+          "truth_std": 4.320807432937064,
+          "pred_std": 1.6522094571879162
+        },
+        "road": {
+          "n_pixels": 166833,
+          "rmse": 10.564406999642156,
+          "mae": 10.297450816443051,
+          "correlation": -0.05725136993122282,
+          "bias": 8.636492228001401,
+          "pred_mean": 10.790129202686503,
+          "truth_mean": 2.1536369746851003,
+          "truth_std": 5.87261847785642,
+          "pred_std": 1.2895429221246233
+        },
+        "tree": {
+          "n_pixels": 470907,
+          "rmse": 13.855807810968534,
+          "mae": 11.61413922852919,
+          "correlation": 0.079634116674239,
+          "bias": -9.571561549910182,
+          "pred_mean": 11.78727762384317,
+          "truth_mean": 21.358839173753353,
+          "truth_std": 10.014460808536878,
+          "pred_std": 1.6431812032710547
+        }
+      },
+      "producer": "Tier C GCP (100 anchors)",
+      "stage1_config": null
+    },
+    {
+      "stem": "DC_04_23",
+      "city": "DC",
+      "skipped_reason": null,
+      "mask": {
+        "n_total": 1048576,
+        "n_valid": 1041886,
+        "masked_fraction": 0.00638,
+        "invalid_ground_truth_fraction": 0.00608,
+        "removed": {
+          "non_finite": 0,
+          "fill_value": 6375,
+          "tile_min_floor": 0,
+          "negative": 0,
+          "unlabeled": 215,
+          "fitting_points": 100
+        },
+        "excluded": false,
+        "exclusion_reason": null
+      },
+      "unlabeled_pixels": 1881,
+      "overall": {
+        "n_pixels": 1041886,
+        "rmse": 9.692948477234852,
+        "mae": 8.146000316946775,
+        "correlation": 0.4792025561059351,
+        "bias": 0.26546706486951993,
+        "pred_mean": 22.638630803338295,
+        "truth_mean": 22.373163738468776,
+        "truth_std": 10.907822592626442,
+        "pred_std": 6.718466212636446
+      },
+      "per_class": {
+        "ground": {
+          "n_pixels": 10341,
+          "rmse": 11.721032641589911,
+          "mae": 11.528747579697832,
+          "correlation": 0.08613588095976624,
+          "bias": 11.527771996971156,
+          "pred_mean": 11.599980254247518,
+          "truth_mean": 0.07220825727636324,
+          "truth_std": 0.6146092436318255,
+          "pred_std": 2.0822592730228004
+        },
+        "low-vegetation": {
+          "n_pixels": 25502,
+          "rmse": 15.28535660000874,
+          "mae": 14.179646524244419,
+          "correlation": 0.26739299007543116,
+          "bias": 14.179646524244419,
+          "pred_mean": 15.13909329389013,
+          "truth_mean": 0.9594467696457144,
+          "truth_std": 1.0630595373740153,
+          "pred_std": 5.899453326733813
+        },
+        "building": {
+          "n_pixels": 46615,
+          "rmse": 8.114404221219571,
+          "mae": 7.34180999521128,
+          "correlation": -0.0002446353540805098,
+          "bias": 4.244661570411935,
+          "pred_mean": 13.629202381454414,
+          "truth_mean": 9.384540811042479,
+          "truth_std": 6.59899024979999,
+          "pred_std": 2.067137525507049
+        },
+        "road": {
+          "n_pixels": 79323,
+          "rmse": 10.44033133323487,
+          "mae": 9.31599341746994,
+          "correlation": 0.25578841084357606,
+          "bias": 1.9205757085156212,
+          "pred_mean": 13.687050700264328,
+          "truth_mean": 11.766474991748707,
+          "truth_std": 10.584543673504863,
+          "pred_std": 3.488029510830947
+        },
+        "tree": {
+          "n_pixels": 879635,
+          "rmse": 9.457639592538936,
+          "mae": 7.865028189500976,
+          "correlation": 0.2664965656545327,
+          "bias": -0.6380519364869423,
+          "pred_mean": 24.27381754436219,
+          "truth_mean": 24.91186948084913,
+          "truth_std": 9.141739040104646,
+          "pred_std": 5.813181364526375
+        }
+      },
+      "producer": "Tier C GCP (100 anchors)",
+      "stage1_config": null
+    },
+    {
+      "stem": "NYC_22835",
+      "city": "NYC",
+      "skipped_reason": null,
+      "mask": {
+        "n_total": 1048576,
+        "n_valid": 745018,
+        "masked_fraction": 0.289495,
+        "invalid_ground_truth_fraction": 0.0,
+        "removed": {
+          "non_finite": 0,
+          "fill_value": 0,
+          "tile_min_floor": 0,
+          "negative": 0,
+          "unlabeled": 303458,
+          "fitting_points": 100
+        },
+        "excluded": false,
+        "exclusion_reason": null
+      },
+      "unlabeled_pixels": 303458,
+      "overall": {
+        "n_pixels": 745018,
+        "rmse": 4.261636715104037,
+        "mae": 3.1925281418351608,
+        "correlation": 0.47910767493110856,
+        "bias": 0.017454082289217774,
+        "pred_mean": 4.872905135325134,
+        "truth_mean": 4.855451053035916,
+        "truth_std": 4.847558666357687,
+        "pred_std": 2.560065126123106
+      },
+      "per_class": {
+        "low-vegetation": {
+          "n_pixels": 94000,
+          "rmse": 3.4452586720338254,
+          "mae": 3.287295044906702,
+          "correlation": 0.23561642014669823,
+          "bias": 3.2283846335868684,
+          "pred_mean": 3.707747486245125,
+          "truth_mean": 0.47936285265825657,
+          "truth_std": 1.0558295371002488,
+          "pred_std": 0.8768240079010413
+        },
+        "building": {
+          "n_pixels": 224082,
+          "rmse": 1.9867678060281264,
+          "mae": 1.6347114213053136,
+          "correlation": 0.37977519425455286,
+          "bias": 0.623519523921595,
+          "pred_mean": 8.11373709819657,
+          "truth_mean": 7.490217574274975,
+          "truth_std": 1.73398967639718,
+          "pred_std": 1.651202630251145
+        },
+        "road": {
+          "n_pixels": 208546,
+          "rmse": 2.654977762379598,
+          "mae": 2.442658624252559,
+          "correlation": 0.14684672169867502,
+          "bias": 2.2254301351163335,
+          "pred_mean": 2.64434114758514,
+          "truth_mean": 0.4189110124688066,
+          "truth_std": 1.2541522718773772,
+          "pred_std": 0.9307521159329555
+        },
+        "tree": {
+          "n_pixels": 218390,
+          "rmse": 6.78720595725051,
+          "mae": 5.466226048766914,
+          "correlation": 0.12207215092828218,
+          "bias": -4.094915540984418,
+          "pred_mean": 4.177226837310519,
+          "truth_mean": 8.272142378294935,
+          "truth_std": 5.409454362549742,
+          "pred_std": 1.347139738961565
+        }
+      },
+      "producer": "Tier C GCP (100 anchors)",
+      "stage1_config": null
+    },
+    {
+      "stem": "NYC_22836",
+      "city": "NYC",
+      "skipped_reason": null,
+      "mask": {
+        "n_total": 1048576,
+        "n_valid": 820479,
+        "masked_fraction": 0.21753,
+        "invalid_ground_truth_fraction": 0.0,
+        "removed": {
+          "non_finite": 0,
+          "fill_value": 0,
+          "tile_min_floor": 0,
+          "negative": 0,
+          "unlabeled": 227997,
+          "fitting_points": 100
+        },
+        "excluded": false,
+        "exclusion_reason": null
+      },
+      "unlabeled_pixels": 227997,
+      "overall": {
+        "n_pixels": 820479,
+        "rmse": 4.0857904791130375,
+        "mae": 3.3639476755007127,
+        "correlation": 0.2614723657740277,
+        "bias": 0.031952451606352954,
+        "pred_mean": 3.3151841595186835,
+        "truth_mean": 3.28323170791233,
+        "truth_std": 4.231638787870414,
+        "pred_std": 1.0057477785910425
+      },
+      "per_class": {
+        "low-vegetation": {
+          "n_pixels": 207873,
+          "rmse": 2.4670325751044997,
+          "mae": 2.356487373398726,
+          "correlation": 0.352189615568915,
+          "bias": 2.2862790119532117,
+          "pred_mean": 2.691707208412205,
+          "truth_mean": 0.4054281964589931,
+          "truth_std": 0.967675985016616,
+          "pred_std": 0.5381111285177974
+        },
+        "building": {
+          "n_pixels": 55899,
+          "rmse": 4.180451714644688,
+          "mae": 3.1130382283999216,
+          "correlation": 0.68205746388436,
+          "bias": -2.9265593418532534,
+          "pred_mean": 4.557604777608017,
+          "truth_mean": 7.48416411946127,
+          "truth_std": 3.8734970411213587,
+          "pred_std": 1.6999631825895638
+        },
+        "road": {
+          "n_pixels": 277442,
+          "rmse": 3.9265992994531347,
+          "mae": 3.610728975568974,
+          "correlation": 0.41406619029021985,
+          "bias": 1.9630031613248773,
+          "pred_mean": 3.822145663465897,
+          "truth_mean": 1.8591425021410193,
+          "truth_std": 3.6584838310478487,
+          "pred_std": 0.8255934473169381
+        },
+        "tree": {
+          "n_pixels": 279265,
+          "rmse": 5.069512318519221,
+          "mae": 3.9189111872504654,
+          "correlation": 0.036468315540824234,
+          "bias": -2.9723278747578923,
+          "pred_mean": 3.026933002190191,
+          "truth_mean": 5.9992608769480835,
+          "truth_std": 4.064960346677912,
+          "pred_std": 0.7509820836470893
+        }
+      },
+      "producer": "Tier C GCP (100 anchors)",
+      "stage1_config": null
+    },
+    {
+      "stem": "PHL_0451",
+      "city": "PHL",
+      "skipped_reason": null,
+      "mask": {
+        "n_total": 1048576,
+        "n_valid": 1048476,
+        "masked_fraction": 9.5e-05,
+        "invalid_ground_truth_fraction": 0.0,
+        "removed": {
+          "non_finite": 0,
+          "fill_value": 0,
+          "tile_min_floor": 0,
+          "negative": 0,
+          "unlabeled": 0,
+          "fitting_points": 100
+        },
+        "excluded": false,
+        "exclusion_reason": null
+      },
+      "unlabeled_pixels": 0,
+      "overall": {
+        "n_pixels": 1048476,
+        "rmse": 3.1310996470856343,
+        "mae": 1.7836395624853425,
+        "correlation": 0.4724973127404251,
+        "bias": -0.40153257126318104,
+        "pred_mean": 1.0250551846382172,
+        "truth_mean": 1.4265877559013982,
+        "truth_std": 3.2939275080999666,
+        "pred_std": 0.454150664041491
+      },
+      "per_class": {
+        "ground": {
+          "n_pixels": 43785,
+          "rmse": 1.0681254492058343,
+          "mae": 0.9782151982440199,
+          "correlation": 0.11038745001047562,
+          "bias": 0.9551923338041068,
+          "pred_mean": 1.0183840665998178,
+          "truth_mean": 0.06319173279571083,
+          "truth_std": 0.2739985506140735,
+          "pred_std": 0.42310627613896573
+        },
+        "low-vegetation": {
+          "n_pixels": 737016,
+          "rmse": 0.9776949478331216,
+          "mae": 0.8973195869082199,
+          "correlation": 0.06599161780405731,
+          "bias": 0.8705825920114063,
+          "pred_mean": 0.921320404648947,
+          "truth_mean": 0.05073781263754077,
+          "truth_std": 0.271496747461918,
+          "pred_std": 0.3708809255602706
+        },
+        "tree": {
+          "n_pixels": 267675,
+          "rmse": 5.965116054746204,
+          "mae": 4.355779317442865,
+          "correlation": 0.49323012908184827,
+          "bias": -4.1260994121872665,
+          "pred_mean": 1.3117696238345677,
+          "truth_mean": 5.437869036021834,
+          "truth_std": 4.547224258872627,
+          "pred_std": 0.5366796555673844
+        }
+      },
+      "producer": "Tier C GCP (100 anchors)",
+      "stage1_config": null
+    },
+    {
+      "stem": "PHL_0496",
+      "city": "PHL",
+      "skipped_reason": null,
+      "mask": {
+        "n_total": 1048576,
+        "n_valid": 1048476,
+        "masked_fraction": 9.5e-05,
+        "invalid_ground_truth_fraction": 0.0,
+        "removed": {
+          "non_finite": 0,
+          "fill_value": 0,
+          "tile_min_floor": 0,
+          "negative": 0,
+          "unlabeled": 0,
+          "fitting_points": 100
+        },
+        "excluded": false,
+        "exclusion_reason": null
+      },
+      "unlabeled_pixels": 0,
+      "overall": {
+        "n_pixels": 1048476,
+        "rmse": 1.7984774641504337,
+        "mae": 0.9815424944793009,
+        "correlation": 0.777522981940967,
+        "bias": -0.01240856262754671,
+        "pred_mean": 1.6024444654971377,
+        "truth_mean": 1.6148530281246842,
+        "truth_std": 2.8571901548388334,
+        "pred_std": 2.299194774161645
+      },
+      "per_class": {
+        "ground": {
+          "n_pixels": 224821,
+          "rmse": 1.0486566561047457,
+          "mae": 0.840098743826576,
+          "correlation": 0.45938479571300417,
+          "bias": 0.6723976046835897,
+          "pred_mean": 0.909385160108107,
+          "truth_mean": 0.23698755542451727,
+          "truth_std": 0.8561164156906842,
+          "pred_std": 0.656538615646926
+        },
+        "low-vegetation": {
+          "n_pixels": 450479,
+          "rmse": 0.7261936703508521,
+          "mae": 0.5028742357718722,
+          "correlation": 0.4638550199751507,
+          "bias": 0.3910488913389608,
+          "pred_mean": 0.5094849889584669,
+          "truth_mean": 0.11843609761950608,
+          "truth_std": 0.5102644716638605,
+          "pred_std": 0.6491081087881528
+        },
+        "building": {
+          "n_pixels": 148466,
+          "rmse": 1.2469427294431277,
+          "mae": 0.8879231521695851,
+          "correlation": 0.7113789743334581,
+          "bias": 0.08548607515123376,
+          "pred_mean": 6.729689450640264,
+          "truth_mean": 6.64420337548903,
+          "truth_std": 1.4832246137085603,
+          "pred_std": 1.7340401750024963
+        },
+        "road": {
+          "n_pixels": 94751,
+          "rmse": 0.6485401820308815,
+          "mae": 0.5399563446797823,
+          "correlation": 0.10800373199647464,
+          "bias": 0.38634905730270624,
+          "pred_mean": 0.5594432709642236,
+          "truth_mean": 0.17309421366151745,
+          "truth_std": 0.4754031199180665,
+          "pred_std": 0.27035898237017036
+        },
+        "tree": {
+          "n_pixels": 129959,
+          "rmse": 4.5035518082533,
+          "mae": 3.314351630705099,
+          "correlation": 0.157684466014548,
+          "bias": -2.9981550387077807,
+          "pred_mean": 1.4929747892720189,
+          "truth_mean": 4.491129827979799,
+          "truth_std": 3.3588088145504353,
+          "pred_std": 1.0699639362789612
+        }
+      },
+      "producer": "Tier C GCP (100 anchors)",
+      "stage1_config": null
+    }
+  ]
+}
