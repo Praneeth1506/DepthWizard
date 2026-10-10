@@ -640,7 +640,7 @@ function overlayLines() {
     // The caption carries the scene's RMSE, so it carries what that number
     // cannot support too. On screen these appear with a measuring tool; in a
     // clip there is no tool to arm, and the figure is on screen regardless.
-    sceneCaveats(state.classError).forEach((c) => lines.push(c));
+    sceneCaveats(state.classError, state.data.meta).forEach((c) => lines.push(c));
   }
   if (!el('mask-note').hidden) lines.push(strip(el('mask-note').innerHTML));
   if (state.errorOn && state.errorDisplay) {
@@ -881,7 +881,7 @@ function renderErrorLegend() {
  */
 function renderSceneErrorCaveat() {
   const box = el('scene-error-caveat');
-  const parts = sceneCaveats(state.classError);
+  const parts = sceneCaveats(state.classError, state.data ? state.data.meta : null);
   // Shown only when the figure it qualifies is on screen: the accuracy note
   // appears with a measuring tool, and a caveat with nothing to qualify reads
   // as a warning about the scene itself.

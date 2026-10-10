@@ -14,6 +14,8 @@
  * to be printed with a "±".
  */
 
+import { isCeiling } from './accuracy.js';
+
 /**
  * Sequential single-hue ramp, light (least error) to dark (most).
  *
@@ -135,10 +137,21 @@ export function caveats(data, keys) {
  * survey and the photograph was never validated at all.
  *
  * @param {object|null} data The parsed class-error file.
+ * @param {object} meta The scene's metadata, which decides which apply.
  * @returns {string[]} The sentences the file supplies, in reading order.
  */
-export function sceneCaveats(data) {
-  return caveats(data, ['scene_average', 'capture_time']);
+export function sceneCaveats(data, meta) {
+  const context = (meta && meta.accuracy_context) || null;
+  if (!context || context.rmse == null) return [];
+  const keys = ['scene_average'];
+  // The capture-time mismatch is a property of the validation dataset, not of
+  // error figures in general. It belongs beside a scene whose own imagery and
+  // reference heights came from that dataset, and nowhere else: an alpine
+  // scene anchored on a coarse DEM has a different problem entirely, and
+  // telling its viewer about someone else's LiDAR would be noise dressed as
+  // provenance.
+  if (cityForScene(meta, data) && !isCeiling(context)) keys.push('capture_time');
+  return caveats(data, keys);
 }
 
 /**

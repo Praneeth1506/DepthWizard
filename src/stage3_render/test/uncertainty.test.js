@@ -157,12 +157,27 @@ test('caveats come from the file, and a missing key is skipped not faked', () =>
 });
 
 test('the scene-level caveats carry the two things an RMSE cannot tell you', () => {
-  const parts = sceneCaveats(DATA);
+  const measured = { ...NYC_SCENE,
+    accuracy_context: { rmse: 3.79, source: 'measured against the supplied reference heights' } };
+  const parts = sceneCaveats(DATA, measured);
   assert.deepEqual(parts, [DATA.provenance.caveats.scene_average,
     DATA.provenance.caveats.capture_time]);
   // The point of the second one: a moving or temporary object is unvalidated.
   assert.match(parts[1], /moving or temporary/);
-  assert.deepEqual(sceneCaveats(null), []);
+  assert.deepEqual(sceneCaveats(null, measured), []);
+});
+
+test('the capture-time caveat stays with the dataset it is about', () => {
+  // A DEM-anchored alpine scene: a ceiling, not a measured residual, and
+  // nothing to do with anyone's LiDAR flight dates.
+  const alpine = {
+    is_metric: true, provenance: { source_filename: 'zermatt_s2.tif' },
+    accuracy_context: { rmse: 4, source: 'Copernicus GLO-30 vertical accuracy ceiling' },
+  };
+  const parts = sceneCaveats(DATA, alpine);
+  assert.deepEqual(parts, [DATA.provenance.caveats.scene_average]);
+  // And a scene with no figure at all gets neither sentence.
+  assert.deepEqual(sceneCaveats(DATA, { is_metric: false }), []);
 });
 
 test('class names and cities are read from the file, never assumed', () => {
