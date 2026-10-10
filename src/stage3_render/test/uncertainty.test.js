@@ -241,3 +241,25 @@ test('sweep: every scene on disk shows figures that match the data file', () => 
     if (display.borrowed) assert.ok(display.borrowedNote, `${dir}: borrowed but unlabelled`);
   });
 });
+
+test('the viewer hardcodes no city and no measured figure', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'src/stage3_render/js/viewer.js'), 'utf8');
+  const code = source.replace(/\/\*\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  // Only what the viewer could print: a bare decimal in code is as likely to
+  // be a hue or an opacity as a measurement -- 0.72 is both the ramp's hue
+  // and, by coincidence, one city's bias.
+  const literals = (code.match(/'[^'\n]*'|"[^"\n]*"|`[^`]*`/g) || []).join('\n');
+  Object.keys(DATA.per_city).forEach((city) => {
+    assert.ok(!new RegExp(`\\b${city}\\b`).test(literals),
+      `${city} appears in viewer.js text`);
+  });
+  Object.values(DATA.per_city).forEach((block) => {
+    Object.values(block.per_class).forEach((entry) => {
+      [entry.rmse, entry.bias].forEach((value) => {
+        if (value == null) return;
+        assert.ok(!literals.includes(value.toFixed(2)),
+          `${value.toFixed(2)} is written into viewer.js text`);
+      });
+    });
+  });
+});
