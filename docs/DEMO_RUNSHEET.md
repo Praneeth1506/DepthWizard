@@ -134,6 +134,10 @@ anything the viewer does not.
 
 **Cancelling discards.** Stop or Esc mid-recording saves nothing and says so.
 
+**With the expected-error overlay on** (§2c), the legend is burned into the
+top-right of every frame along with the caption, so a clip that shows a tint
+also shows what the colours mean.
+
 **Other sizes:** from the browser console, e.g. a 40 s 720p cut at 24 fps:
 
 ```js
@@ -152,7 +156,57 @@ Measured on this machine: the 36 s 1080p WebM is 33.0 MB; the MP4 is 22.2 MB.
 
 ---
 
-## 2c · The pipeline view — *on request, not in the ten steps*
+## 2c · Expected error — *on request, like the pipeline view*
+
+**Show expected error**, in the viewer panel, tints the terrain by how wrong
+this pipeline typically is on each kind of surface, and lists the figures in
+metres. Off by default; turning it off restores the view exactly.
+
+**Available on 01 and 04 only**, and the control says why everywhere else
+rather than disappearing:
+
+| Scene | What the control says |
+|-------|-----------------------|
+| 01, 04 New York | available — NYC figures, from other tiles in that city |
+| 02 Zermatt, 03 Madrid | no land-cover mask: 10 m/px is below the segmentation model's 2.5 m/px working resolution |
+| 05 Washington DC | relative depth, so there is no metric error to show |
+
+**What to say:** *"Trees are the worst class by a wide margin — 5.89 m typical
+error against 2.58 m on buildings — and the canopy reads low by 3.5 m on
+average, because a depth model sees the top of a tree and the LiDAR reference
+measured through it. The tint is that number, per class, on the real surface."*
+
+**What these numbers are, and the two things to say before a judge asks:**
+
+- They are **typical error (RMSE) per land-cover class**, measured by
+  `tools/measure_class_error.py` running Stage 1 → Tier C → the validation
+  harness on the GAMUS tiles in `sample_data` (two per city). They are **not a
+  per-pixel confidence and not a confidence interval**, and nothing in the UI
+  prints a "±".
+- They were measured on **DC, NYC and PHL at 0.33 m/px**. On any other region
+  the panel says the figures are borrowed and unvalidated there.
+
+**A class with too little validated coverage is left untinted** and reads "not
+enough validation data" — on scene 01 that is ground and water, which is why
+most of the apron keeps its photograph.
+
+**Measure a height while it is on** and the panel adds the land cover at that
+point, that class's typical error and its signed bias. The height itself is
+unchanged: this is context for the number, not a correction to it.
+
+**Regenerating the figures** (needs the checkpoint and the GAMUS tiles, ~1 min):
+
+```bash
+HF_HUB_OFFLINE=1 ./.venv/bin/python tools/measure_class_error.py
+```
+
+It rewrites `src/stage3_render/data/class_error.json`, which is the only copy
+the viewer reads. Nothing in the viewer hardcodes a city, a dataset or a
+figure.
+
+---
+
+## 2d · The pipeline view — *on request, not in the ten steps*
 
 **This is deliberately off the click path.** It is what you open when a judge
 asks *how* the surface was arrived at, or when you want to show the two stages

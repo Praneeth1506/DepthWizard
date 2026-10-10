@@ -121,6 +121,27 @@ grid, relative or absolute.
       Esc or Stop restores the previous camera exactly; a scene switch cancels
       cleanly; a cancelled recording saves nothing. No network dependency.
       Run sheet: `docs/DEMO_RUNSHEET.md` §2a–2b.
+- [x] Stage 3 expected-error overlay + measurement context (2026-10-10) —
+      **Show expected error** tints the terrain by each land-cover class's
+      measured typical error (RMSE), with a legend in metres; measuring a
+      height also names the class under the point and gives that class's
+      typical error and **signed bias** (canopy reads low by 3.46 m in NYC).
+      Every number and every qualifying sentence is read from
+      `src/stage3_render/data/class_error.json`, which
+      `tools/measure_class_error.py` writes by running Stage 1 → Tier C GCP →
+      the validation harness; **nothing is typed into viewer code** and a test
+      greps `uncertainty.js` for city, dataset and resolution names. Measured
+      on the six GAMUS tiles in `sample_data` (two per city), **not** the
+      45-tile val run in §4.3, so DC's figures are much worse than that run's;
+      each figure carries its pixel count. Classes below the harness's
+      100,000-pixel floor (DC water, PHL road) are shown as "not enough
+      validation data" and left untinted. The figures are **typical error, not
+      a per-pixel confidence and not a confidence interval** — no "±" anywhere.
+      Unavailable states say why instead of vanishing: relative scenes have no
+      metric error, and scenes coarser than 2.5 m/px have no mask. Overlay is
+      off by default and off restores the view pixel for pixel (checked); it
+      is a second mesh sharing the terrain geometry, so heights, exports and
+      measurements are untouched. Run sheet: `docs/DEMO_RUNSHEET.md` §2c.
 - [x] Stage 3 measurement tools — structural height (base→top) and slope
       (two-point + local gradient), in degrees and % grade. Exaggeration-
       invariant, unitless-safe on relative scenes, refuses no-data. Slope
