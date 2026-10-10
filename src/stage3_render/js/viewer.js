@@ -592,6 +592,242 @@ function updateFlightNote() {
 }
 
 /**
+ * The facts that must stay visible in a recorded clip.
+ *
+ * A recording captures the WebGL canvas alone, so the panels that qualify
+ * every number on screen -- units, range, exaggeration, what the error figure
+ * is and is not -- would be cropped out of the one artefact most likely to be
+ * watched without the app around it. These lines are therefore burned into
+ * the frame. Every one of them is read from the live DOM rather than written
+ * here, so the video cannot drift from what the viewer says, and so this
+ * function cannot become a second place where accuracy claims are authored.
+ *
+ * @returns {string[]} Caption lines, already plain text.
+ */
+function overlayLines() {
+  const strip = (html) => {
+    const d = document.createElement('div');
+    d.innerHTML = html;
+    return (d.textContent || '').replace(/\s+/g, ' ').trim();
+  };
+  const picker = el('scene');
+  const name = picker.options[picker.selectedIndex]
+    ? picker.options[picker.selectedIndex].textContent.trim() : '';
+  const units = el('units').textContent.trim();
+  const lines = [name];
+  lines.push(`Units: ${units}  ·  range ${el('hmin').textContent.trim()} to `
+    + `${el('hmax').textContent.trim()}  ·  vertical exaggeration `
+    + `${el('exag-value').textContent.trim()}`);
+  if (!el('relative-note').hidden) lines.push(strip(el('relative-note').innerHTML));
+  if (state.accuracyNote) lines.push(strip(state.accuracyNote));
+  if (!el('mask-note').hidden) lines.push(strip(el('mask-note').innerHTML));
+  return lines.filter(Boolean);
+}
+
+/**
+ * Draw the caption onto a recording frame.
+ *
+ * Bottom-left, over a dark plate, sized relative to the frame so it is as
+ * readable at 720p as at 1080p.
+ *
+ * @param {CanvasRenderingContext2D} ctx Target context.
+ * @param {number} w Frame width.
+ * @param {number} h Frame height.
+ * @param {string[]} lines Caption lines from {@link overlayLines}.
+ * @returns {void}
+ */
+function drawOverlay(ctx, w, h, lines) {
+  const size = Math.max(13, Math.round(h / 48));
+  const pad = Math.round(size * 0.9);
+  const maxWidth = w * 0.52;
+  ctx.font = `${size}px -apple-system, Segoe UI, Helvetica, Arial, sans-serif`;
+  const wrapped = [];
+  lines.forEach((line, index) => {
+    ctx.font = `${index === 0 ? '600 ' : ''}${size}px -apple-system, `
+      + 'Segoe UI, Helvetica, Arial, sans-serif';
+    let current = '';
+    line.split(' ').forEach((word) => {
+      const next = current ? `${current} ${word}` : word;
+      if (ctx.measureText(next).width > maxWidth && current) {
+        wrapped.push({ text: current, head: index === 0 });
+        current = word;
+      } else current = next;
+    });
+    if (current) wrapped.push({ text: current, head: index === 0 });
+  });
+
+  const lh = Math.round(size * 1.38);
+  const boxH = wrapped.length * lh + pad * 2;
+  const boxW = maxWidth + pad * 2;
+  const x = pad;
+  const y = h - boxH - pad;
+  ctx.fillStyle = 'rgba(12, 16, 22, 0.78)';
+  ctx.fillRect(x, y, boxW, boxH);
+  ctx.textBaseline = 'top';
+  wrapped.forEach((entry, i) => {
+    ctx.font = `${entry.head ? '600 ' : ''}${size}px -apple-system, `
+      + 'Segoe UI, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = entry.head ? '#ffffff' : 'rgba(233, 238, 245, 0.95)';
+    ctx.fillText(entry.text, x + pad, y + pad + i * lh);
+  });
+}
+
+/** Recording defaults. All three are overridable from the console for a
+ *  different cut; they are not exposed in the panel because a judge does not
+ *  need a codec dialogue mid-demo. */
+const RECORDING = { width: 1920, height: 1080, fps: 30, seconds: 36 };
+
+/**
+ * Record the flythrough to a WebM file.
+ *
+ * **Frame-stepped, not real-time.** The flight is advanced by exactly
+ * `1 / fps` per frame and one frame is pushed to the encoder per step via
+ * `captureStream(0)` and `requestFrame()`, so every pose on the path lands in
+ * the file exactly once. Real-time capture lets the encoder sample whenever it
+ * likes, which drops frames on a loaded machine and stutters through exactly
+ * the thing we want to show off. Capture timestamps still come from the clock,
+ * so the loop paces itself to 1/fps; a machine that cannot keep up stretches
+ * the clip a little rather than dropping anything out of it.
+ *
+ * The canvas is resized to the recording resolution for the duration and put
+ * back afterwards, so the clip is 1080p regardless of the window.
+ *
+ * @returns {Promise<void>} Resolves once the file has been offered.
+ */
+async function recordFlight() {
+  if (state.recorder || state.flight) return;
+  const canvas = state.renderer.domElement;
+  const frame = document.createElement('canvas');
+  if (typeof frame.captureStream !== 'function'
+      || typeof window.MediaRecorder === 'undefined') {
+    el('fly-note').textContent = 'This browser cannot record from a canvas '
+      + '(captureStream or MediaRecorder is missing). Playback still works.';
+    return;
+  }
+
+  const { width, height, fps, seconds } = RECORDING;
+  const previous = {
+    w: window.innerWidth,
+    h: window.innerHeight,
+    ratio: state.renderer.getPixelRatio(),
+  };
+  // Pinned to 1: with a retina ratio of 2, setSize(1920, 1080) gives a
+  // 3840x2160 backing store and the clip is not the resolution it claims.
+  state.renderer.setPixelRatio(1);
+  state.renderer.setSize(width, height, false);
+  state.camera.aspect = width / height;
+  state.camera.updateProjectionMatrix();
+
+  if (!startFlight()) {
+    state.renderer.setPixelRatio(previous.ratio);
+    state.renderer.setSize(previous.w, previous.h);
+    return;
+  }
+
+  // Recording goes through a compositing canvas, not straight off the WebGL
+  // one: the honesty panels are DOM, so a raw canvas capture would quietly
+  // drop every qualification from the clip. See overlayLines().
+  frame.width = width;
+  frame.height = height;
+  const ctx = frame.getContext('2d');
+  const caption = overlayLines();
+
+  // captureStream(0) means "only the frames I ask for", which is what makes
+  // the result independent of how fast this machine renders.
+  const stream = frame.captureStream(0);
+  const track = stream.getVideoTracks()[0];
+  const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+    .find((m) => window.MediaRecorder.isTypeSupported(m)) || 'video/webm';
+  const chunks = [];
+  const recorder = new window.MediaRecorder(stream, {
+    mimeType: mime, videoBitsPerSecond: 12_000_000,
+  });
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  state.recorder = recorder;
+  updateFlightNote();
+  recorder.start();
+
+  const total = Math.round(fps * seconds);
+  const started = performance.now();
+  let complete = false;
+  try {
+    for (let n = 0; n <= total; n += 1) {
+      if (!state.flight || !state.recorder) break;      // Stop or Esc
+      applyFlightPose(n / total);
+      state.renderer.render(state.scene, state.camera);
+      // Copied in the same task as the render: a WebGL drawing buffer is
+      // cleared once the task yields, so this cannot be deferred (and does
+      // not need preserveDrawingBuffer, which costs throughput).
+      ctx.drawImage(canvas, 0, 0, width, height);
+      drawOverlay(ctx, width, height, caption);
+      if (typeof track.requestFrame === 'function') track.requestFrame();
+      // Paced to a deadline, not to whatever the last frame cost. A captured
+      // frame is stamped with the wall-clock time it was requested, so the
+      // loop has to sit on 1/fps to make the clip play at the intended speed.
+      // What frame-stepping buys is that no frame is ever dropped or
+      // duplicated: a slow machine stretches the clip slightly instead of
+      // stuttering, and every pose on the path appears exactly once.
+      const due = started + ((n + 1) * 1000) / fps;
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => {
+        setTimeout(resolve, Math.max(0, due - performance.now()));
+      });
+    }
+    complete = state.flight !== null && state.recorder !== null;
+  } finally {
+    const elapsed = (performance.now() - started) / 1000;
+    const finished = await new Promise((resolve) => {
+      recorder.onstop = () => resolve(chunks.length
+        ? new Blob(chunks, { type: mime }) : null);
+      if (recorder.state !== 'inactive') recorder.stop();
+      else resolve(chunks.length ? new Blob(chunks, { type: mime }) : null);
+    });
+    track.stop();
+    state.recorder = null;
+    stopFlight();
+    state.renderer.setPixelRatio(previous.ratio);
+    state.renderer.setSize(previous.w, previous.h);
+    state.camera.aspect = previous.w / previous.h;
+    state.camera.updateProjectionMatrix();
+    // A cancelled recording is discarded rather than saved short: a surprise
+    // five-second download is less useful than a clear "nothing was saved".
+    if (complete && finished) offerDownload(finished, elapsed);
+    else {
+      updateFlightNote();
+      el('fly-note').textContent = 'Recording cancelled. No file was saved.';
+    }
+  }
+}
+
+/**
+ * Hand the recorded clip to the user.
+ *
+ * The filename carries the scene and the date, because a folder of
+ * `video.webm` files is unusable a week later.
+ *
+ * @param {Blob} blob The recording.
+ * @param {number} elapsed Wall-clock seconds the capture actually took.
+ * @returns {void}
+ */
+function offerDownload(blob, elapsed) {
+  const scene = (el('scene').value || 'scene').replace(/[^a-z0-9_-]+/gi, '-');
+  const day = new Date().toISOString().slice(0, 10);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `depthwizard-${scene}-${day}.webm`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Revoked on a timer rather than immediately: Chromium cancels an in-flight
+  // download if its blob URL is revoked synchronously after the click.
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  el('fly-note').textContent = `Saved ${link.download} `
+    + `(${RECORDING.width}x${RECORDING.height}, ${RECORDING.fps} fps, `
+    + `${elapsed.toFixed(1)} s, ${(blob.size / 1e6).toFixed(1)} MB).`;
+}
+
+/**
  * Switch between orbit and first-person navigation.
  *
  * @param {string} mode Either 'orbit' or 'fly'.
@@ -1055,6 +1291,9 @@ function animate() {
   const mean = state.fpsAccum.reduce((a, b) => a + b, 0) / state.fpsAccum.length;
   el('fps').textContent = mean > 0 ? (1 / mean).toFixed(0) : '--';
 
+  // While recording, the recorder owns both the pose and the render: it steps
+  // in fixed increments so the clip is 30 fps whatever this machine manages.
+  if (state.recorder) return;
   if (state.flight) stepFlight(dt);
   else if (state.mode === 'fly') stepFly(dt);
   else if (state.orbit.enabled) state.orbit.update();
@@ -1301,6 +1540,7 @@ function bindUI() {
   });
   el('fly-play').addEventListener('click', () => startFlight());
   el('fly-stop').addEventListener('click', () => stopFlight());
+  el('fly-record').addEventListener('click', () => { recordFlight(); });
   el('mode-orbit').addEventListener('click', () => setMode('orbit'));
   el('mode-fly').addEventListener('click', () => {
     setMode('fly');
@@ -1384,6 +1624,7 @@ function bindUI() {
   });
   window.addEventListener('keyup', (e) => state.keys.delete(e.code));
   window.addEventListener('resize', () => {
+    if (state.recorder) return;        // the canvas is sized for the clip
     state.camera.aspect = window.innerWidth / window.innerHeight;
     state.camera.updateProjectionMatrix();
     state.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -1449,6 +1690,10 @@ async function main() {
   // Harness only: land a frame at an exact point on the path, so screenshots
   // are reproducible rather than whatever the clock happened to reach.
   window.__flyApply = (t) => { if (state.flight) applyFlightPose(t); };
+  window.__record = (opts) => {
+    Object.assign(RECORDING, opts || {});
+    return recordFlight();
+  };
   // Harness only: rebuild after poking state, so a screenshot run can compare
   // wall settings without driving the UI.
   window.__viewer.__rebuild = () => { rebuildMesh(); refreshEnvironment(); updateWallNote(); };
