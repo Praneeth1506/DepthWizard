@@ -291,6 +291,36 @@ export function ease(t) {
 }
 
 /**
+ * How densely the clearance test must walk the curve.
+ *
+ * Sampling is the whole weakness of this check: the lift only knows about the
+ * terrain under the points it looked at, so a curve stepped in strides longer
+ * than a grid cell can pass its own test and still skim a spike between two
+ * samples (it did, on a relative scene at 8x -- 11.96 against a required
+ * 12.28). Stepping at half a cell leaves only sub-cell variation unseen, and
+ * bilinear interpolation has no interior maximum, so the corners that bound a
+ * cell are themselves sampled.
+ *
+ * @param {number[][]} points Control points of the curve.
+ * @param {object} grid Height grid, for its cell size.
+ * @param {number} minimum Never go below this many samples.
+ * @returns {number} Sample count.
+ */
+function clearanceSamples(points, grid, minimum) {
+  let length = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    const [ax,, az] = points[i - 1];
+    const [bx,, bz] = points[i];
+    length += Math.hypot(bx - ax, bz - az);
+  }
+  const cell = grid.spacing > 0 ? grid.spacing : 1;
+  // A spline bulges past its control polygon, so the polygon's length is an
+  // underestimate; the 1.5 pays for that before the half-cell step is applied.
+  const needed = Math.ceil((1.5 * length * 2) / cell);
+  return Math.max(minimum, Math.min(40000, needed));
+}
+
+/**
  * Lift control points until the smoothed curve clears the terrain everywhere.
  *
  * **Why it iterates rather than clamping the samples.** Clamping each sampled
@@ -303,17 +333,22 @@ export function ease(t) {
  * @param {number[][]} points Control points, modified copies returned.
  * @param {object} grid Height grid.
  * @param {number} clearance Required gap in world units.
- * @param {number} [samples=1500] How densely to test the curve. Must exceed
- *   whatever a caller or a test will check at, or the curve dips between the
+ * @param {number} [density=0] How densely to test the curve; 0 derives it
+ *   from the grid's cell size via {@link clearanceSamples}. It must out-sample
+ *   whatever a caller or a test checks at, or the curve dips between the
  *   points the lift looked at -- measured at 1.96 against a required 2.00.
  * @param {number} [passes=12] Maximum lift iterations.
- * @returns {{points: number[][], lifted: number, passes: number}} The adjusted
- *   control points and how much work it took.
+ * @returns {{points: number[][], lifted: number, passes: number,
+ *            uniform: number}} The adjusted control points, how much work it
+ *   took, and how much of the lift the unconditional finisher contributed.
  */
-export function enforceClearance(points, grid, clearance, samples = 1500, passes = 24) {
+export function enforceClearance(points, grid, clearance, density = 0, passes = 24) {
   const out = points.map((p) => p.slice());
+  const samples = density > 0 ? density : clearanceSamples(points, grid, 1500);
   let lifted = 0;
   let used = 0;
+  let residual = 0;
+  let uniform = 0;
   for (let pass = 0; pass < passes; pass += 1) {
     used = pass + 1;
     let worst = 0;
@@ -338,6 +373,7 @@ export function enforceClearance(points, grid, clearance, samples = 1500, passes
       }
     }
     if (worst <= 1e-9) break;
+    residual = worst;
     for (let i = 0; i < out.length; i += 1) {
       if (bump[i] > 0) {
         out[i][1] += bump[i];
@@ -345,7 +381,30 @@ export function enforceClearance(points, grid, clearance, samples = 1500, passes
       }
     }
   }
-  return { points: out, lifted, passes: used };
+
+  // Finisher. Local lifting converges on most terrain but is not guaranteed
+  // to: raising one control point changes the curve on both sides of it, so a
+  // ridge can trade a violation back and forth until the passes run out (it
+  // did, on a relative scene at 8x). Raising *every* control point by the
+  // residual deficit is unconditional, because Catmull-Rom weights sum to one
+  // -- a uniform lift of the controls moves every sample up by exactly that
+  // amount and cannot introduce a violation anywhere else. It costs a little
+  // altitude in exchange for an invariant that always holds.
+  if (residual > 0) {
+    let worst = 0;
+    for (let s = 0; s <= samples; s += 1) {
+      const p = catmullRom(out, s / samples);
+      const floor = terrainHeightAt(grid, p[0], p[2]);
+      if (floor === -Infinity) continue;
+      worst = Math.max(worst, (floor + clearance) - p[1]);
+    }
+    if (worst > 0) {
+      for (let i = 0; i < out.length; i += 1) out[i][1] += worst;
+      lifted += out.length;
+      uniform = worst;
+    }
+  }
+  return { points: out, lifted, passes: used, uniform };
 }
 
 /** Extra headroom the lift targets, over the clearance actually promised. */

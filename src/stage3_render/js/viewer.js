@@ -1601,16 +1601,18 @@ function bindUI() {
 
   window.addEventListener('keydown', (e) => {
     state.keys.add(e.code);
+    // Esc is the way out and has to be checked before anything that a flight
+    // suppresses, or the guard below swallows the only escape hatch.
+    if (e.code === 'Escape' && state.flight) {
+      stopFlight();
+      return;
+    }
     // While a flight is playing the camera belongs to it. Reset, the
     // measuring tools and the mode toggle would each grab it mid-shot.
     if (state.flight) return;
     if (e.code === 'KeyR') resetView();
     if (e.code === 'KeyH') setTool(state.tool === 'height' ? 'off' : 'height');
     if (e.code === 'KeyG') setTool(state.tool === 'slope' ? 'off' : 'slope');
-    if (e.code === 'Escape' && state.flight) {
-      stopFlight();
-      return;
-    }
     if (e.code === 'Escape' && state.pending) {
       state.pending = null;
       drawMarkers();

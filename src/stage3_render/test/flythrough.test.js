@@ -231,3 +231,42 @@ test('plan structure', async (t) => {
     assert.ok(Number.isFinite(sampleFlight(plan, 0.5).position[1]));
   });
 });
+
+test('a terrain that defeats local lifting still clears: the finisher is unconditional', () => {
+  // A narrow spine with sharp shoulders: lifting one control point drags the
+  // curve down somewhere else, so the iterative pass can run out of passes
+  // with a small deficit left. Measured on scene 05 at 8x before the fix.
+  const w = 96;
+  const h = 96;
+  const heights = new Float32Array(w * h);
+  for (let r = 0; r < h; r += 1) {
+    for (let c = 0; c < w; c += 1) {
+      const ridge = Math.exp(-((c - w / 2) ** 2) / 8) * 120;
+      const spikes = (r % 7 === 0 && c % 5 === 0) ? 60 : 0;
+      heights[r * w + c] = ridge + spikes + Math.sin(r * 0.9) * 12;
+    }
+  }
+  const grid = { heights, width: w, height: h, spacing: 1, exaggeration: 8 };
+  const plan = planFlight(grid);
+  // Checked far more densely than the lift sampled at, which is the only test
+  // that means anything: the invariant is about the curve, not the samples.
+  for (let i = 0; i <= 6000; i += 1) {
+    const { position } = sampleFlight(plan, i / 6000);
+    const floor = terrainHeightAt(grid, position[0], position[2]);
+    if (floor === -Infinity) continue;
+    assert.ok(position[1] - floor >= plan.clearance - 1e-6,
+      `gap ${(position[1] - floor).toFixed(3)} < ${plan.clearance.toFixed(3)} at t=${i / 6000}`);
+  }
+});
+
+test('the finisher stays out of the way when local lifting is enough', () => {
+  const w = 40;
+  const h = 40;
+  const heights = new Float32Array(w * h).fill(5);
+  const grid = { heights, width: w, height: h, spacing: 1, exaggeration: 1 };
+  const result = enforceClearance(
+    [[0, 100, 0], [10, 100, 10], [20, 100, 20], [30, 100, 30]], grid, 2,
+  );
+  assert.equal(result.uniform, 0);
+  assert.equal(result.lifted, 0);
+});
