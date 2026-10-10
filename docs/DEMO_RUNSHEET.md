@@ -78,7 +78,81 @@ That is the shot; don't linger on the entry frame.
 
 ---
 
-## 2b · The pipeline view — *on request, not in the ten steps*
+## 2a · The flythrough — one click, and it is off the numbered path
+
+**Play flythrough**, in the viewer panel under *Navigation*, flies a cinematic
+path over whatever scene is open: wide and high, down towards the subject, a
+slow orbit, then up and back. About 36 s. **Stop** or **Esc** ends it early and
+puts your camera back exactly where it was.
+
+Use it when a judge asks to *see* the scene rather than drive it, or at step 2
+in place of the orbit drag if the room is large and dragging reads badly.
+Nothing else on the click path changes, and the measuring tools are disarmed
+while it plays, so it cannot leave a stray measurement on screen.
+
+**What to say:** *"The path is derived from the scene, not hand-animated — it
+goes to the largest building cluster when the segmentation mask found one, and
+to the greatest local relief otherwise, and the camera is held above the
+surface everywhere."* The panel names which of the two it picked for this
+scene, and the minimum clearance it is holding.
+
+| Scene | What it flies to |
+|-------|------------------|
+| 01 New York — best case | largest building cluster (model mask) |
+| 04 New York — validated | largest building cluster (model mask) |
+| 02 Zermatt, 03 Madrid | greatest local relief (no mask at 10 m/px) |
+| 05 Washington DC | largest building cluster (model mask), unitless scene |
+
+**If it is cancelled it is cancelled.** Switching scene mid-flight stops it
+cleanly; so does Esc. There is no state left behind to clear.
+
+---
+
+## 2b · Recording the submission video
+
+**Record video**, below the two flythrough buttons, flies the same path and
+saves it. Default **1920×1080, 30 fps, 36 s**, about 33 MB of VP9 in a `.webm`,
+named `depthwizard-<scene>-<date>.webm`.
+
+1. Open the scene you want. Set the exaggeration and the wall toggle first —
+   the clip records what is on screen when you press the button.
+2. Press **Record video** and leave the tab alone for ~40 s. The panel says
+   *"Recording… the video follows the same path."*
+3. The browser offers the file when the path finishes.
+
+**It is frame-stepped, not screen-captured.** The flight is advanced by exactly
+1/30 s per frame and one frame is pushed to the encoder per step, so nothing is
+dropped if the machine stutters — a busy machine stretches the clip slightly
+instead. The canvas is resized to 1080p for the duration and put back
+afterwards, so the window size does not matter.
+
+**The panels are burned into the frame**, bottom left: scene, units, height
+range, exaggeration, and the same accuracy and land-cover wording the viewer
+shows. A recorded clip travels without the app around it, so it has to carry
+its own caveats. Every line is read out of the live page, so it cannot say
+anything the viewer does not.
+
+**Cancelling discards.** Stop or Esc mid-recording saves nothing and says so.
+
+**Other sizes:** from the browser console, e.g. a 40 s 720p cut at 24 fps:
+
+```js
+__record({ seconds: 40, width: 1280, height: 720, fps: 24 })
+```
+
+**MP4, if a judge needs one** — optional, nothing in the project requires
+ffmpeg and nothing installs it. If it is already on the machine:
+
+```bash
+ffmpeg -i depthwizard-01-new-york-best-2026-10-10.webm \
+       -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p out.mp4
+```
+
+Measured on this machine: the 36 s 1080p WebM is 33.0 MB; the MP4 is 22.2 MB.
+
+---
+
+## 2c · The pipeline view — *on request, not in the ten steps*
 
 **This is deliberately off the click path.** It is what you open when a judge
 asks *how* the surface was arrived at, or when you want to show the two stages
@@ -174,6 +248,8 @@ everywhere except the upload.
 | DSM download | 0.1 s, 2.3 MB | 5 s |
 | Pipeline view, prepared scene | 0.002 s (pre-built) | 5 s |
 | Pipeline view, first open of an upload | 0.27 s at 1024 px | 10 s |
+| Flythrough, start to finish | 36 s | — |
+| Recording a 36 s clip | 36 s, then the file is offered immediately | 90 s |
 | Shift from entry height to ground | ~3 s of held Shift | — |
 
 **Stripes moving = alive.** A multi-tile run also counts tiles.
