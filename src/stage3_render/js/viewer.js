@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { Environment, exposureForTexture } from './environment.js';
+import { planFlight, sampleFlight } from './flythrough.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
@@ -59,6 +60,11 @@ const state = {
   raycaster: null, pointer: null,
   keys: new Set(), lastFrame: performance.now(), fpsAccum: [], velocity: new THREE.Vector3(),
   environment: null, exposure: 1.15, walls: false, lastBuild: null, useMask: true,
+  // Flythrough. `restore` holds the pose to put back on cancel, so Esc and a
+  // scene change both leave the camera where the user had it.
+  flight: null, flightTime: 0, flightDuration: 36, flightRestore: null,
+  recorder: null,
+  wallMode: 'footprint',
 };
 
 /**
@@ -99,6 +105,10 @@ function rebuildMesh() {
       // qualifying discontinuity, tree crowns included.
       classMask: state.useMask ? (state.data.classMask || null) : null,
       wallClasses: BUILDING_CLASSES,
+      buildingClass: BUILDING_CLASSES[0],
+      // Footprint extrusion whenever a mask exists; the gradient path stays
+      // reachable for comparison. See buildFootprintWalls for why.
+      mode: state.wallMode,
     },
   });
 
@@ -270,6 +280,35 @@ function makeSurfaceMaterial(built, geometry) {
 
 
 
+
+/**
+ * State where this scene's land-cover mask came from, or why it has none.
+ *
+ * Three outcomes have to stay distinguishable: GAMUS ground truth is measured,
+ * the model's output is predicted, and an absent mask has a reason. Showing a
+ * prediction with the same weight as a measurement would be the same error this
+ * project refuses everywhere else, and a blank panel where the resolution guard
+ * fired teaches a viewer nothing about why.
+ *
+ * @returns {void}
+ */
+function updateMaskNote() {
+  const note = el('mask-note');
+  const cover = state.data?.meta?.land_cover;
+  if (!cover) { note.hidden = true; return; }
+  note.hidden = false;
+  const label = {
+    'ground-truth': 'Land cover: <b>measured</b> (GAMUS ground-truth labels)',
+    model: 'Land cover: <b>predicted</b> by this project\'s own model',
+    none: 'Land cover: <b>none</b>',
+  }[cover.source] || 'Land cover';
+  const share = cover.class_share
+    ? ` Building ${(100 * cover.class_share.building).toFixed(1)}%, `
+      + `tree ${(100 * cover.class_share.tree).toFixed(1)}%.`
+    : '';
+  note.innerHTML = `${label}. ${cover.reason}${share}`;
+}
+
 /**
  * Report what wall extrusion did to this scene, and what it cannot yet know.
  *
@@ -410,6 +449,149 @@ function levelCamera() {
 }
 
 /**
+ * Default flight length in seconds. Around half a minute reads as a tour
+ * rather than a fly-past, and matches the clip length the submission needs.
+ */
+const FLIGHT_SECONDS = 36;
+
+/**
+ * Begin the automatic flythrough over the current scene.
+ *
+ * The path comes from `flythrough.js`, which plans it from the height grid and
+ * the land-cover mask without touching Three.js. This function only drives a
+ * camera along it.
+ *
+ * Measurement and pointer lock are suspended for the duration: a click during
+ * playback would otherwise log a phantom measurement against a camera the user
+ * is not steering, and pointer lock would fight the animation for control.
+ *
+ * @returns {boolean} Whether a flight started.
+ */
+function startFlight() {
+  if (!state.data || state.flight) return false;
+  const { meta, heights } = state.data;
+  const plan = planFlight({
+    heights,
+    width: meta.width,
+    height: meta.height,
+    spacing: spacingFor(meta, meta.width),
+    exaggeration: state.exaggeration,
+  }, {
+    classMask: state.useMask ? (state.data.classMask || null) : null,
+    buildingClass: BUILDING_CLASSES[0],
+  });
+
+  state.flightRestore = {
+    position: state.camera.position.clone(),
+    quaternion: state.camera.quaternion.clone(),
+    target: state.orbit.target.clone(),
+    mode: state.mode,
+    tool: state.tool,
+  };
+  if (state.mode === 'fly') setMode('orbit');
+  if (state.tool !== 'off') setTool('off');
+  if (state.fly.isLocked) state.fly.unlock();
+  state.orbit.enabled = false;
+
+  state.flight = plan;
+  state.flightTime = 0;
+  el('fly-play').disabled = true;
+  el('fly-stop').disabled = false;
+  el('fly-record').disabled = true;
+  updateFlightNote();
+  applyFlightPose(0);
+  return true;
+}
+
+/**
+ * End the flythrough and put the camera back where it was.
+ *
+ * Called by Stop, by Esc, by a scene change and at the natural end of the
+ * path. It must be safe to call when nothing is playing, because several of
+ * those can arrive together.
+ *
+ * @returns {void}
+ */
+function stopFlight() {
+  if (!state.flight) return;
+  state.flight = null;
+  state.flightTime = 0;
+  const restore = state.flightRestore;
+  state.flightRestore = null;
+  if (restore) {
+    state.camera.position.copy(restore.position);
+    state.camera.quaternion.copy(restore.quaternion);
+    state.orbit.target.copy(restore.target);
+    // Through setMode so the help panel and button states follow, and so a
+    // camera left pitched by the flight is levelled on the way back into fly.
+    setMode(restore.mode);
+    setTool(restore.tool);
+    state.orbit.update();
+  } else {
+    state.orbit.enabled = state.mode === 'orbit' && state.tool === 'off';
+  }
+  el('fly-play').disabled = false;
+  el('fly-stop').disabled = true;
+  el('fly-record').disabled = false;
+  updateFlightNote();
+}
+
+/**
+ * Put the camera at a point along the flight.
+ *
+ * @param {number} t Progress, 0..1.
+ * @returns {void}
+ */
+function applyFlightPose(t) {
+  const { position, lookAt } = sampleFlight(state.flight, t);
+  state.camera.position.set(position[0], position[1], position[2]);
+  state.camera.up.set(0, 1, 0);          // no roll, ever
+  state.camera.lookAt(lookAt[0], lookAt[1], lookAt[2]);
+}
+
+/**
+ * Advance the flight by one frame.
+ *
+ * @param {number} dt Seconds since the last frame.
+ * @returns {void}
+ */
+function stepFlight(dt) {
+  state.flightTime += dt;
+  const t = state.flightTime / state.flightDuration;
+  if (t >= 1) {
+    applyFlightPose(1);
+    stopFlight();
+    return;
+  }
+  applyFlightPose(t);
+}
+
+/**
+ * Say what the flight is doing and what it is aimed at.
+ *
+ * The subject is worth naming because the path is derived rather than chosen:
+ * a viewer should be able to see that the camera went to the buildings because
+ * a mask said where they were, not because someone pointed it there.
+ *
+ * @returns {void}
+ */
+function updateFlightNote() {
+  const note = el('fly-note');
+  if (state.recorder) {
+    note.textContent = 'Recording… the video follows the same path.';
+    return;
+  }
+  if (!state.flight) {
+    note.textContent = 'Flies a path derived from this scene. Esc or Stop cancels '
+      + 'and restores your camera.';
+    return;
+  }
+  const { focus, clearance } = state.flight;
+  note.textContent = `Flying to the ${focus.basis}. `
+    + `Camera stays at least ${clearance.toFixed(1)} units above the surface.`;
+}
+
+/**
  * Switch between orbit and first-person navigation.
  *
  * @param {string} mode Either 'orbit' or 'fly'.
@@ -543,6 +725,9 @@ function cellToWorld(cell) {
  * @returns {void}
  */
 function onMeasureClick(event) {
+  // A flight owns the camera; a click during one would log a measurement
+  // against a viewpoint the user is not steering.
+  if (state.flight) return;
   // Pointer lock ends on Esc, and the hint then says to click the scene to
   // resume. It used to say so without anything listening: the only handler on
   // the canvas was this one, which returns immediately when no measuring tool
@@ -870,7 +1055,8 @@ function animate() {
   const mean = state.fpsAccum.reduce((a, b) => a + b, 0) / state.fpsAccum.length;
   el('fps').textContent = mean > 0 ? (1 / mean).toFixed(0) : '--';
 
-  if (state.mode === 'fly') stepFly(dt);
+  if (state.flight) stepFlight(dt);
+  else if (state.mode === 'fly') stepFly(dt);
   else if (state.orbit.enabled) state.orbit.update();
 
   if (state.measurements.length) updateLabels();
@@ -963,6 +1149,10 @@ async function populateScenes() {
  * @returns {Promise<void>} Resolves once the scene is on screen.
  */
 async function loadAndShow(dir) {
+  // Cancel any flight before the data under it changes: its path was planned
+  // from the outgoing scene's height grid, and the clearance guarantee does
+  // not transfer.
+  stopFlight();
   el('loading').hidden = false;
   el('error').textContent = '';
   const data = await loadScene(`./scenes/${dir}`);
@@ -1055,11 +1245,17 @@ async function loadAndShow(dir) {
   el('exag').value = String(state.exaggeration);
   updateExaggerationNote();
 
+  // Walls default ON where the scene has a land-cover mask, and stay off where
+  // it has none -- a guard-disabled satellite scene renders exactly as before.
+  state.walls = Boolean(state.data.classMask);
+  state.wallMode = 'footprint';
+  el('walls').value = state.walls ? 'footprint' : 'off';
   el('res').value = String(state.resolution);
   rebuildMesh();
   refreshEnvironment();
   updateSunNote();
   updateWallNote();
+  updateMaskNote();
   resetView();
   el('loading').hidden = true;
 }
@@ -1103,6 +1299,8 @@ function bindUI() {
   el('scene').addEventListener('change', (e) => {
     loadAndShow(e.target.value).catch(showError);
   });
+  el('fly-play').addEventListener('click', () => startFlight());
+  el('fly-stop').addEventListener('click', () => stopFlight());
   el('mode-orbit').addEventListener('click', () => setMode('orbit'));
   el('mode-fly').addEventListener('click', () => {
     setMode('fly');
@@ -1137,7 +1335,8 @@ function bindUI() {
     state.environment?.onExposureChanged();
   });
   el('walls').addEventListener('change', (e) => {
-    state.walls = e.target.value === 'on';
+    state.walls = e.target.value !== 'off';
+    state.wallMode = e.target.value === 'gradient' ? 'gradient' : 'footprint';
     rebuildMesh();
     refreshEnvironment();
     updateWallNote();
@@ -1162,9 +1361,16 @@ function bindUI() {
 
   window.addEventListener('keydown', (e) => {
     state.keys.add(e.code);
+    // While a flight is playing the camera belongs to it. Reset, the
+    // measuring tools and the mode toggle would each grab it mid-shot.
+    if (state.flight) return;
     if (e.code === 'KeyR') resetView();
     if (e.code === 'KeyH') setTool(state.tool === 'height' ? 'off' : 'height');
     if (e.code === 'KeyG') setTool(state.tool === 'slope' ? 'off' : 'slope');
+    if (e.code === 'Escape' && state.flight) {
+      stopFlight();
+      return;
+    }
     if (e.code === 'Escape' && state.pending) {
       state.pending = null;
       drawMarkers();
@@ -1240,6 +1446,9 @@ async function main() {
   // texture lines up with the mesh.
   window.__viewer = state;
   window.__THREE__ = THREE;  // harness only
+  // Harness only: land a frame at an exact point on the path, so screenshots
+  // are reproducible rather than whatever the clock happened to reach.
+  window.__flyApply = (t) => { if (state.flight) applyFlightPose(t); };
   // Harness only: rebuild after poking state, so a screenshot run can compare
   // wall settings without driving the UI.
   window.__viewer.__rebuild = () => { rebuildMesh(); refreshEnvironment(); updateWallNote(); };

@@ -121,6 +121,14 @@
     not true scale. Heights shown are still true values.
   </div>
 
+  <h2>Flythrough</h2>
+  <div class="modes">
+    <button id="fly-play">Play flythrough</button>
+    <button id="fly-stop" disabled>Stop</button>
+  </div>
+  <button id="fly-record" class="ghost" style="margin-top:6px;width:100%">Record video</button>
+  <div class="muted" id="fly-note" style="margin-top:6px"></div>
+
   <h2>Measure</h2>
   <div class="modes">
     <button id="tool-off" aria-pressed="true">Off</button>
@@ -157,10 +165,12 @@
   </select>
   <label for="walls">Building edges</label>
   <select id="walls">
-    <option value="off" selected>Flat grid (sloped edges)</option>
-    <option value="on">Extruded vertical walls (experimental)</option>
+    <option value="footprint" selected>Walls from building footprints</option>
+    <option value="gradient">Walls from height gradients</option>
+    <option value="off">Flat grid (sloped edges)</option>
   </select>
   <div class="muted" id="walls-note" style="margin-top:6px"></div>
+  <div id="mask-note" class="note" hidden></div>
 
   <h2>Lighting</h2>
   <label for="exposure">Exposure</label>

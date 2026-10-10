@@ -34,7 +34,7 @@ export const FLIGHT_DEFAULTS = Object.freeze({
   /** Eye height above the focus at the start, as a multiple of extent. */
   startRise: 0.55,
   /** Eye height above the focus during the orbit. */
-  orbitRise: 0.10,
+  orbitRise: 0.16,
   /** Eye height at the end. */
   endRise: 0.45,
   /** Arc swept during the orbit, in radians. */
@@ -183,6 +183,28 @@ export function planKeyframes(grid, options = {}) {
   const focus = findFocus(grid, options.classMask || null,
     options.buildingClass === undefined ? 3 : options.buildingClass);
 
+  // The subject may sit near an edge, and orbiting it at a fixed fraction of
+  // extent would then swing the camera off the tile -- the shot becomes a view
+  // of its cut edge against the sky. Clamping the *radius* instead was worse:
+  // it shrank the orbit to almost nothing and the camera ended up skimming the
+  // apron. So the focus is nudged inward just enough to leave room to orbit,
+  // which keeps both a sensible radius and the subject in frame.
+  const halfX = ((width - 1) * spacing) / 2;
+  const halfZ = ((height - 1) * spacing) / 2;
+  const needed = opts.orbitRadius * extent;
+  const pullIn = (value, half) => {
+    const shortfall = needed - (half - Math.abs(value));
+    if (shortfall <= 0) return value;
+    const moved = Math.abs(value) - shortfall;
+    return Math.sign(value) * Math.max(0, moved);
+  };
+  focus.x = pullIn(focus.x, halfX);
+  focus.z = pullIn(focus.z, halfZ);
+
+  const startRadius = opts.startRadius;
+  const orbitRadius = opts.orbitRadius;
+  const endRadius = opts.endRadius;
+
   // A fixed opening bearing, so the same scene always opens the same way. It
   // is deliberately not the sun's bearing: starting with the sun behind the
   // camera keeps the first frames lit rather than silhouetted.
@@ -202,25 +224,25 @@ export function planKeyframes(grid, options = {}) {
   // Approach: in from the opening bearing, still high.
   for (let i = 0; i < n; i += 1) {
     const u = i / (n - 1);
-    push(at(opts.startRadius + (opts.orbitRadius * 1.8 - opts.startRadius) * u,
+    push(at(startRadius + (orbitRadius * 1.8 - startRadius) * u,
       opts.startRise + (opts.orbitRise * 2.2 - opts.startRise) * u, bearing));
   }
   // Descend: drop to orbit height while closing the last of the distance.
   for (let i = 1; i < n; i += 1) {
     const u = i / (n - 1);
-    push(at(opts.orbitRadius * 1.8 + (opts.orbitRadius - opts.orbitRadius * 1.8) * u,
+    push(at(orbitRadius * 1.8 + (orbitRadius - orbitRadius * 1.8) * u,
       opts.orbitRise * 2.2 + (opts.orbitRise - opts.orbitRise * 2.2) * u, bearing));
   }
   // Orbit: a slow arc at constant radius and height.
   for (let i = 1; i <= n * 2; i += 1) {
     const u = i / (n * 2);
-    push(at(opts.orbitRadius, opts.orbitRise, bearing + opts.orbitSweep * u));
+    push(at(orbitRadius, opts.orbitRise, bearing + opts.orbitSweep * u));
   }
   // Retreat: rise and pull back, ending on the far side of the arc.
   const endBearing = bearing + opts.orbitSweep;
   for (let i = 1; i < n; i += 1) {
     const u = i / (n - 1);
-    push(at(opts.orbitRadius + (opts.endRadius - opts.orbitRadius) * u,
+    push(at(orbitRadius + (endRadius - orbitRadius) * u,
       opts.orbitRise + (opts.endRise - opts.orbitRise) * u, endBearing));
   }
 
