@@ -30,8 +30,15 @@ export const RAMP = [
   [84, 39, 143],
 ];
 
-/** Tint for a class the validation could not measure. Deliberately not on the ramp. */
-export const NO_DATA_COLOUR = [130, 130, 130];
+/**
+ * A class the validation could not measure gets no colour at all.
+ *
+ * Tried as grey first: on a scene whose commonest class was withheld, grey
+ * swamped the photograph and read as a measurement of something. Leaving it
+ * untinted says the same thing without competing with the classes that do
+ * have a figure, and the legend states it in words.
+ */
+export const NO_TINT = null;
 
 /** What the measure panel says when the mask has no class at a point. */
 export const UNKNOWN_CLASS = 'land cover unknown at this point';
@@ -226,7 +233,7 @@ export function errorDisplay(meta, data, options = {}) {
   const range = measured.length ? { min: 0, max: Math.max(...measured) } : null;
   entries.forEach((entry) => {
     if (entry.insufficient || !range) {
-      entry.colour = NO_DATA_COLOUR;
+      entry.colour = NO_TINT;
       return;
     }
     entry.colour = rampColour(range.max > 0 ? entry.rmse / range.max : 0.5);

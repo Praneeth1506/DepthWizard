@@ -635,7 +635,13 @@ function overlayLines() {
     + `${el('hmax').textContent.trim()}  ·  vertical exaggeration `
     + `${el('exag-value').textContent.trim()}`);
   if (!el('relative-note').hidden) lines.push(strip(el('relative-note').innerHTML));
-  if (state.accuracyNote) lines.push(strip(state.accuracyNote));
+  if (state.accuracyNote) {
+    lines.push(strip(state.accuracyNote));
+    // The caption carries the scene's RMSE, so it carries what that number
+    // cannot support too. On screen these appear with a measuring tool; in a
+    // clip there is no tool to arm, and the figure is on screen regardless.
+    sceneCaveats(state.classError).forEach((c) => lines.push(c));
+  }
   if (!el('mask-note').hidden) lines.push(strip(el('mask-note').innerHTML));
   if (state.errorOn && state.errorDisplay) {
     // A clip recorded with the tint on carries a colour the viewer must be
@@ -661,7 +667,7 @@ function overlayLegend() {
   return [...document.querySelectorAll('#err-legend .err-row')].map((row) => ({
     label: row.dataset.label,
     value: row.dataset.value,
-    colour: `rgb(${row.dataset.colour})`,
+    colour: row.dataset.colour ? `rgb(${row.dataset.colour})` : null,
   }));
 }
 
@@ -755,8 +761,10 @@ function drawLegend(ctx, w, h, rows, title) {
   ctx.font = `${size}px -apple-system, Segoe UI, Helvetica, Arial, sans-serif`;
   rows.forEach((row, i) => {
     const top = y + pad + (i + 1) * lh;
-    ctx.fillStyle = row.colour;
-    ctx.fillRect(x + pad, top + 2, swatch, swatch);
+    if (row.colour) {
+      ctx.fillStyle = row.colour;
+      ctx.fillRect(x + pad, top + 2, swatch, swatch);
+    }
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';
     ctx.strokeRect(x + pad + 0.5, top + 2.5, swatch, swatch);
     ctx.fillStyle = 'rgba(233, 238, 245, 0.95)';
@@ -771,7 +779,7 @@ function drawLegend(ctx, w, h, rows, title) {
  * recognisable underneath -- the tint is an annotation of the photograph, not
  * a replacement for it.
  */
-const ERROR_TINT_OPACITY = 0.62;
+const ERROR_TINT_OPACITY = 0.5;
 
 /**
  * Fetch the measured validation results, once per page.
@@ -845,13 +853,15 @@ function renderErrorLegend() {
     return;
   }
   const rows = display.entries.map((entry) => {
-    const swatch = `rgb(${entry.colour.join(',')})`;
-    const value = entry.insufficient
-      ? '<span class="idx">not enough validation data</span>'
-      : `<b>${entry.rmse.toFixed(2)} m</b>`;
-    return `<div class="err-row" data-label="${entry.name}" data-value="${
-      entry.insufficient ? 'not enough validation data' : `${entry.rmse.toFixed(2)} m`
-    }" data-colour="${entry.colour.join(',')}">
+    const tinted = Boolean(entry.colour);
+    const swatch = tinted ? `rgb(${entry.colour.join(',')})` : 'transparent';
+    const value = tinted
+      ? `<b>${entry.rmse.toFixed(2)} m</b>`
+      : '<span class="idx">not enough validation data — left untinted</span>';
+    const text = tinted ? `${entry.rmse.toFixed(2)} m`
+      : 'not enough validation data (left untinted)';
+    return `<div class="err-row" data-label="${entry.name}" data-value="${text}"
+      data-colour="${tinted ? entry.colour.join(',') : ''}">
         <span class="err-swatch" style="background:${swatch}"></span>
         <span>${entry.name}</span><span class="err-value">${value}</span>
       </div>`;
@@ -890,7 +900,10 @@ function buildErrorTexture() {
   const mask = state.data && state.data.classMask;
   if (!display || !display.available || !mask) return null;
   const { width, height } = state.data.meta;
-  const colours = new Map(display.entries.map((e) => [e.id, e.colour]));
+  // Only classes with a measured figure are tinted; a withheld class is left
+  // showing the photograph, which the legend says in words.
+  const colours = new Map(display.entries
+    .filter((e) => e.colour).map((e) => [e.id, e.colour]));
   const pixels = new Uint8Array(width * height * 4);
   for (let row = 0; row < height; row += 1) {
     // The photo texture is uploaded flipped (the loader's default), so the

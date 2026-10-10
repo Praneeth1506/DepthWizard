@@ -56,10 +56,13 @@
   .err-title { font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
     color: var(--muted); margin-bottom: 4px; }
   .err-row { display: flex; align-items: center; gap: 6px; font-size: 12px;
-    padding: 1px 0; }
+    padding: 1px 0; flex-wrap: wrap; }
   .err-swatch { width: 14px; height: 14px; border-radius: 3px; flex: none;
     border: 1px solid rgba(255,255,255,.35); }
-  .err-value { margin-left: auto; }
+  /* A class with no measured figure is left untinted on the terrain, so its
+     swatch is an empty outline rather than a colour that means nothing. */
+  .err-swatch[style*="transparent"] { border-style: dashed; }
+  .err-value { margin-left: auto; text-align: right; max-width: 70%; }
   .err-prov, .err-caveat { margin-top: 6px; line-height: 1.4; }
   .muted { color: var(--muted); font-size: 11px; }
   #loading { position: fixed; inset: 0; display: grid; place-items: center;

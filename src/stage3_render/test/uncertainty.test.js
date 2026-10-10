@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  NO_DATA_COLOUR, RAMP, caveats, cityForScene, classError, classNames,
+  NO_TINT, RAMP, caveats, cityForScene, classError, classNames,
   errorDisplay, measurementContext, provenanceLine, rampColour, sceneCaveats,
 } from '../js/uncertainty.js';
 
@@ -111,7 +111,7 @@ test('a class below the coverage floor shows no number anywhere', () => {
   const water = display.entries.find((e) => e.name === 'water');
   assert.equal(water.insufficient, true);
   assert.equal(water.rmse, undefined);
-  assert.deepEqual(water.colour, NO_DATA_COLOUR, 'withheld classes stay off the ramp');
+  assert.equal(water.colour, NO_TINT, 'a withheld class must not be tinted at all');
   const context = measurementContext(display, water.id);
   assert.match(context.lines[0], /not enough validation data/);
   assert.doesNotMatch(context.lines.join(' '), /\d+\.\d+ m/);
