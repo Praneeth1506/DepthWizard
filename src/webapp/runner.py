@@ -551,7 +551,7 @@ class PipelineRunner:
         """Build the relative-only calibration result.
 
         Args:
-            srtm_note: Why SRTM anchoring was unavailable, when it was tried.
+            srtm_note: Why DEM anchoring was unavailable, when it was tried.
 
         Returns:
             The calibration payload for an uncalibrated relative surface.
@@ -570,7 +570,12 @@ class PipelineRunner:
                     "shape is meaningful, its values are unitless and are NOT metres."
                 ),
                 "srtm_note": srtm_note or (
-                    "SRTM anchoring needs georeferencing to locate the overlapping "
+                    # Product-neutral on purpose. The source is pluggable and
+                    # defaults to Copernicus GLO-30, so naming SRTM here told a
+                    # user their image had missed a path that would not have
+                    # run SRTM at all -- the same provenance error as a card
+                    # reading "SRTM" beside a GLO-30 number.
+                    "DEM anchoring needs georeferencing to locate the overlapping "
                     "DEM tile. This image has none."
                 ),
             },

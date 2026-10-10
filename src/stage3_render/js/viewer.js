@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { Environment, exposureForTexture } from './environment.js';
 import { planFlight, sampleFlight } from './flythrough.js';
+import { accuracyNote } from './accuracy.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
@@ -1451,34 +1452,11 @@ async function loadAndShow(dir) {
   drawMarkers();
   updateReadout();
 
-  // Where the figure came from decides what may be claimed for it. A measured
-  // residual against supplied reference heights and SRTM's a-priori ceiling are
-  // different kinds of number, and one blanket phrase used to describe an SRTM
-  // scene as measured "against the supplied reference" when no reference had
-  // been supplied at all.
-  const context = meta.accuracy_context;
-  if (context && context.rmse != null) {
-    const measured = !/ceiling/i.test(context.source || '');
-    state.accuracyNote = measured
-      // Scene-level and point-level error are different quantities. A building
-      // in a well-correlated area may be far better than this figure and one
-      // under canopy far worse, so the wording must not read as a per-point
-      // tolerance.
-      ? `Whole-scene error: <b>RMSE ${context.rmse.toFixed(2)} m</b> measured `
-        + 'against the supplied reference heights, averaged over every pixel. '
-        + '<b>It is not a tolerance for any single measurement</b> — individual '
-        + 'points may be considerably better or worse than the scene average.'
-      : `Accuracy ceiling: <b>${context.rmse.toFixed(2)} m</b>. Scale was fitted `
-        + 'against SRTM, whose own vertical accuracy is about that, so nothing '
-        + 'here is better however small the fit residual looks. <b>This is a '
-        + 'ceiling, not a measured residual</b>, and no reference heights were '
-        + 'supplied to check it against.';
-  } else if (meta.is_metric) {
-    state.accuracyNote = 'No accuracy estimate for this scene — no reference '
-      + 'heights were supplied, so individual measurements carry unknown error.';
-  } else {
-    state.accuracyNote = null;
-  }
+  // Where the figure came from decides what may be claimed for it, and which
+  // source it came from is the scene's to say, not this file's. See
+  // accuracy.js -- every word of the note, including the source's name, is
+  // derived from accuracy_context there.
+  state.accuracyNote = accuracyNote(meta.accuracy_context, Boolean(meta.is_metric));
   showAccuracyNote();
   // "not true scale" only means something when there is a true scale.
   el('exag-note').dataset.metric = String(Boolean(meta.is_metric));
