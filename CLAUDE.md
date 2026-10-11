@@ -261,6 +261,22 @@ rendering quality/UX (projection accuracy, navigability, standalone
 deployment). Don't let Stage 2 accuracy work crowd out Stage 3 polish or
 vice versa — they're graded equally.
 
+## Working-tree rules (learned the hard way, 2026-10-11)
+
+**Never overwrite a working file to compare against history.** `git checkout
+<rev> -- <path>` and `git restore`, `reset`, `stash` and `clean` all write into
+the working tree, and `<path>` being a directory takes every file in it. Doing
+this to compare two renders destroyed an uncommitted implementation of
+footprint wall extrusion that had taken a session to write. To look at an older
+version, use `git show <rev>:path` for content, or `git worktree add <dir>
+<rev>` for a whole tree, both of which leave the working tree alone; to run the
+older build, start a second server from that worktree on another port.
+
+**Commit or copy uncommitted work before any operation that touches the tree.**
+The recovery above only worked because the edits had been made through scripts
+whose text survived in the session transcript, which is luck, not a backup.
+Anything worth an hour is worth a commit.
+
 ## Known risks to actively guard against
 
 - Forested/vegetated terrain is a documented weak point for every method
