@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 
 import {
   NO_TINT, RAMP, caveats, cityForScene, classError, classNames,
-  errorDisplay, measurementContext, provenanceLine, rampColour, sceneCaveats,
+  coverageLine, errorDisplay, measurementContext, provenanceLine, rampColour,
+  sceneCaveats,
 } from '../js/uncertainty.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -103,10 +104,24 @@ test('a scene outside the measured cities is marked borrowed, in words', () => {
 });
 
 test('a class below the coverage floor shows no number anywhere', () => {
-  // DC water is 470 px in the measured run: the harness withheld it.
+  // A fixture, not the real file: the measured split currently has coverage
+  // for every class, and this behaviour must stay tested when it does.
+  const data = {
+    per_city: {
+      TEST: {
+        per_class: { building: { rmse: 3, mae: 2, bias: -0.5, n_pixels: 500000 } },
+        insufficient_coverage: {
+          water: { n_pixels: 470, n_tiles_containing: 1,
+            reason: 'below the 100,000-pixel minimum for a reportable per-class metric' },
+        },
+      },
+    },
+    provenance: { cities: ['TEST'], class_names: { 3: 'building', 4: 'water' },
+      caveats: DATA.provenance.caveats, coverage: DATA.provenance.coverage },
+  };
   const display = errorDisplay(
-    { is_metric: true, provenance: { source_filename: 'DC_04_23.png' } },
-    DATA, { hasMask: true, classesPresent: ALL_CLASSES },
+    { is_metric: true, provenance: { source_filename: 'TEST_1.png' } },
+    data, { hasMask: true, classesPresent: [3, 4] },
   );
   const water = display.entries.find((e) => e.name === 'water');
   assert.equal(water.insufficient, true);
@@ -115,6 +130,22 @@ test('a class below the coverage floor shows no number anywhere', () => {
   const context = measurementContext(display, water.id);
   assert.match(context.lines[0], /not enough validation data/);
   assert.doesNotMatch(context.lines.join(' '), /\d+\.\d+ m/);
+});
+
+test('whatever the measured file withholds, the display withholds too', () => {
+  Object.entries(DATA.per_city).forEach(([city, block]) => {
+    const names = Object.entries(DATA.provenance.class_names);
+    Object.keys(block.insufficient_coverage).forEach((cls) => {
+      const id = Number((names.find(([, name]) => name === cls) || [])[0]);
+      const display = errorDisplay(
+        { is_metric: true, provenance: { source_filename: `${city}_1.png` } },
+        DATA, { hasMask: true, classesPresent: [id] },
+      );
+      const entry = display.entries[0];
+      assert.equal(entry.insufficient, true, `${city} ${cls}`);
+      assert.equal(entry.colour, NO_TINT, `${city} ${cls}`);
+    });
+  });
 });
 
 test('measurement context quotes the measured figure and the signed bias', () => {
@@ -178,6 +209,19 @@ test('the capture-time caveat stays with the dataset it is about', () => {
   assert.deepEqual(parts, [DATA.provenance.caveats.scene_average]);
   // And a scene with no figure at all gets neither sentence.
   assert.deepEqual(sceneCaveats(DATA, { is_metric: false }), []);
+});
+
+test('the panel states the tile count and split, taken from the file', () => {
+  const coverage = DATA.provenance.coverage;
+  assert.ok(coverage, 'the measured file records no coverage');
+  const line = coverageLine(DATA);
+  Object.entries(coverage.tiles_by_split).forEach(([split, count]) => {
+    assert.ok(line.includes(count.toLocaleString()), `${count} missing from "${line}"`);
+    assert.ok(line.includes(split), `${split} missing from "${line}"`);
+  });
+  assert.ok(provenanceLine(DATA, null).includes(line));
+  assert.equal(coverageLine(null), '');
+  assert.equal(coverageLine({ provenance: {} }), '');
 });
 
 test('class names and cities are read from the file, never assumed', () => {

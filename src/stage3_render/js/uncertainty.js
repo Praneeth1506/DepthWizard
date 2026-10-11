@@ -155,6 +155,25 @@ export function sceneCaveats(data, meta) {
 }
 
 /**
+ * How much validation stands behind the figures, in the file's own numbers.
+ *
+ * @param {object|null} data The parsed class-error file.
+ * @returns {string} e.g. "1,076 tiles of the val split", or '' when the file
+ *   does not record its coverage.
+ */
+export function coverageLine(data) {
+  const coverage = ((data && data.provenance) || {}).coverage || {};
+  const bySplit = coverage.tiles_by_split || {};
+  const names = Object.keys(bySplit);
+  if (!names.length) return '';
+  const parts = names.sort().map((name) => {
+    const count = bySplit[name].toLocaleString();
+    return `${count} tile${bySplit[name] === 1 ? '' : 's'} of the ${name} split`;
+  });
+  return parts.join(' and ');
+}
+
+/**
  * One line naming where the figures came from.
  *
  * @param {object|null} data The parsed class-error file.
@@ -168,10 +187,12 @@ export function provenanceLine(data, city) {
   const dataset = ground.dataset ? `${ground.dataset} ` : '';
   const spacing = ground.pixel_size_m ? ` at ${ground.pixel_size_m} m/px` : '';
   const where = cities ? `${dataset}${cities}${spacing}` : `${dataset}validation`.trim();
+  const coverage = coverageLine(data);
+  const scope = coverage ? `, ${coverage}` : '';
   return city
-    ? `Typical error by land cover, from validation on ${where}. `
+    ? `Typical error by land cover, from validation on ${where}${scope}. `
       + `This scene is in ${city}; the figures come from other tiles there, not from it.`
-    : `Typical error by land cover, from validation on ${where}.`;
+    : `Typical error by land cover, from validation on ${where}${scope}.`;
 }
 
 /**
