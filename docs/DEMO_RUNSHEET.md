@@ -474,3 +474,47 @@ Vertical scale is always on screen, and anything but 1.0× carries a
 | 03 Madrid | **8.0×** | 61 m / 25 km | A flat slab at true scale. |
 | 04 New York — validated | **2.5×** | 7 m / 338 m | |
 | 05 Washington DC | 1.0× | unitless | No setting is "true scale", and the panel says so. |
+
+---
+
+## 8 · Known limitations, in one place
+
+Every line here is already recorded somewhere in this project's reports; this
+is the list to answer from, rather than improvising. Volunteering these is
+cheaper than being caught by them.
+
+- **Tree canopy is the worst class everywhere** — 8.97 m RMSE in DC against
+  5.50 m on buildings — because a bare winter canopy shows ground through the
+  branches while the LiDAR reference still records the crown. (§4.3, §9)
+- **DC water is the one class the method does not beat its baseline on**:
+  8.55 m against an oracle constant's 8.42 m, on the smallest reported class
+  in the table. Water really is flat, and a constant is hard to beat on it.
+  (§4.3)
+- **Slope accuracy is unmeasured.** No slope figure in this project has been
+  checked against a surveyed slope, and on a scene whose heights correlate
+  weakly with their reference the slope map understates relief — Zermatt
+  records 0.24 and reads gentle on alpine terrain. (§2f)
+- **Land-cover segmentation only runs below 2.5 m/px.** Building IoU falls
+  from 0.77 to 0.023 by 10 m/px, where a building spans one to three pixels;
+  above the guard the viewer says so instead of guessing. (§5.4)
+- **The expected-error and slope overlays need a metric scene**, and the
+  expected-error overlay needs a land-cover mask as well. A relative scene has
+  no metres to report and says so rather than hiding the control. (§2c, §2f)
+- **Recording is Chromium-only.** It uses `captureStream` and `MediaRecorder`;
+  another browser gets a plain message instead of a broken button, and no
+  other browser has been tested. (§2b)
+- **Hilly terrain has never been validated against LiDAR.** Every measured
+  accuracy figure in this project comes from three flat-to-rolling US cities;
+  the alpine and Madrid scenes are DEM-anchored and carry a ceiling, not a
+  measured residual. (§4.3, §4.6)
+- **Polar day and night are unit-tested only.** No scene on hand is far enough
+  north for the sun control's polar branches to have been seen on screen.
+  (§2d)
+- **A DEM-anchored scene's accuracy ceiling is the DEM's specification, not an
+  achieved accuracy.** On every scene measured, the binding constraint was
+  Stage 1's correlation instead. (§4.8)
+- **Correlation on the alpine scene may be albedo, not geometry.** A plain
+  grey channel scores +0.2173 against the same DEM where the depth map scores
+  +0.2380. (§4.9)
+
+---

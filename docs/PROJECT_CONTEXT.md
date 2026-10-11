@@ -407,6 +407,14 @@ applied across the whole tile.
 
 ### 4.2 FIRST MEASURED NUMBERS (2026-09-23)
 
+> **Superseded for absolute accuracy by §4.3 (2026-10-11).** The overall
+> RMSEs below come from a 45-tile sample that was never recorded and cannot
+> be reproduced; the whole-split figures are DC 6.50, NYC 5.65, PHL 2.58.
+> What is kept here is the **anchor-count study**, which compares the same
+> pipeline against itself at 5, 10, 25, 50 and 100 anchors: that comparison
+> is about relative behaviour and still stands, and it is the reason the
+> deployment advice is 25 anchors minimum.
+
 **Config:** Stage 1 Depth Anything V2 **Large**, `max_tile_size` 1024,
 `overlap` 128 (single-tile path &mdash; GAMUS tiles are exactly 1024x1024).
 Tier C GCP, `stratified` anchors, `affine` fitter.
@@ -451,42 +459,43 @@ consistently *worse* than plain `affine`** in every city &mdash; trimming
 "outliers" removes the genuinely tall anchors (buildings, trees) that carry the
 scale information, biasing the fit toward flat ground.
 
-### 4.3 Per-class results: the expected pattern did NOT hold
+### 4.3 Per-class results on the full validation split [VERIFIED 2026-10-11]
 
-Predicted going in: Tier C would do well on flat classes (ground, road) and
-badly on vertical structure (buildings, trees). **In DC the opposite happened.**
+> **This section was rewritten on 2026-10-11.** It previously reported a
+> 45-tile sample (15 per city) with DC 7.18 / NYC 5.57 / PHL 2.62 overall and
+> per-class figures from that sample. Those tiles were "whatever had been
+> converted locally", were never recorded, and cannot be reproduced; the
+> sample is therefore **superseded, not corrected**. The figures below come
+> from the whole frozen `val` split and agree with the old sample to within
+> 1.63 m on every class, with the same per-city ordering. The old numbers are
+> left in §4.2's anchor-count study, which is about *relative* behaviour
+> across anchor counts rather than about absolute accuracy.
 
-Per-class RMSE (m), Tier C n=100 vs oracle constant:
+**Run:** Stage 1 Depth Anything V2 Large → Tier C GCP (100 stratified anchors,
+affine) → the validation harness, over **1,075 of the 1,076 tiles** in the frozen `val` split, 1.07 billion scored pixels, 48 minutes. Masking is the harness's default rule; control points are excluded from scoring. One tile, **NYC_32474, is not included**: its labels use the value 255, which is outside the known GAMUS set, and the converter refuses an encoding it does not know rather than reinterpret it. A further 15 DC tiles were excluded by the masking rule for more than 20% invalid ground truth. Produced by `tools/measure_class_error.py --fetch-split val`; the result is `src/stage3_render/data/class_error.json`, which the viewer reads.
+
+**Overall RMSE per city, against an oracle constant-height baseline fitted on the same pixels** (`class_error_baseline.json`):
+
+| City | Tier C | Oracle constant | Gain | Constant used |
+|---|---|---|---|---|
+| DC | **6.50 m** | 9.08 m | +2.58 m (28%) | 6.93 m |
+| NYC | **5.65 m** | 7.46 m | +1.81 m (24%) | 4.98 m |
+| PHL | **2.58 m** | 3.30 m | +0.72 m (22%) | 1.89 m |
+
+**Per-class RMSE (m), Tier C vs that oracle constant.** Bold is the model where it wins:
 
 | City | ground | low-veg | building | road | tree | water |
 |---|---|---|---|---|---|---|
-| **DC** | 5.91 (**worse** than 5.00) | 5.95 (**worse** than 4.08) | **6.44** (better than 11.03) | 5.44 (~equal to 5.42) | **10.36** (better than 14.21) | withheld (7k px) |
-| **NYC** | withheld (75k px) | **3.40** (better) | **4.74** (better) | **3.21** (better) | **8.11** (better) | withheld (41k px) |
-| **PHL** | **1.68** (better) | **1.73** (better) | **3.10** (better) | **1.52** (better) | 4.50 (**worse** than 3.96) | **0.53** (better) |
+| **DC** | **4.59** vs 6.89 | **5.71** vs 6.43 | **5.50** vs 9.01 | **5.51** vs 6.78 | **8.97** vs 12.45 | 8.55 vs 8.42 (**worse**) |
+| **NYC** | **2.42** vs 4.94 | **4.01** vs 4.79 | **3.11** vs 5.49 | **3.61** vs 4.90 | **8.46** vs 10.89 | **1.10** vs 5.59 |
+| **PHL** | **1.60** vs 1.86 | **1.61** vs 1.86 | **2.78** vs 5.41 | **1.56** vs 1.90 | **4.53** vs 4.86 | **0.68** vs 1.93 |
 
-The explanation: an oracle constant is already near-optimal on flat classes,
-because the mean height of an urban tile is close to ground level. A global
-affine fit adds scene-wide tilt and scale that *slightly degrades* flat
-surfaces while *substantially improving* tall structures &mdash; in DC, buildings
-by 4.58 m and trees by 3.85 m. Tier C is trading flat-class accuracy for
-vertical-structure accuracy, which is the useful direction for a DSM.
+**Tier C beats the oracle constant in 17 of the 18 city-class pairs.** The one it does not is **DC water**, 8.55 m against the baseline's 8.42 m — 0.13 m worse, on 122,008 pixels, the smallest reported class in the table and barely over the harness's 100,000-pixel floor. A flat constant is hard to beat on water, which really is flat; the depth model puts texture on it.
 
-**Trees are the worst class everywhere, and the error is concentrated in DC**
-(DC 10.36, NYC 8.11, PHL 4.50 &mdash; DC is 2.3x PHL). This **supports the
-leaf-off explanation** recorded in §9: the DC tiles are bare winter deciduous,
-so the RGB shows ground through the branches while the LiDAR nDSM still records
-canopy. No monocular method can recover height that is not visible.
+**Trees remain the worst class everywhere** (DC 8.97, NYC 8.46, PHL 4.53), which is the same pattern the 45-tile sample showed and the same one §9 explains: DC's tiles are bare winter deciduous, so the photograph shows ground through the branches while the LiDAR nDSM still records canopy. **Buildings are where the method earns its keep** — it beats the constant by 39% in DC, 43% in NYC and 49% in PHL.
 
-**Failure mode worth tracking:** on **5 of 45 tiles the fitted scale came out
-negative** (DC_02_26 −0.045, DC_15_20 −0.033, and three NYC tiles), meaning the
-transform inverted the depth-to-height relationship entirely. Median fitted
-scale by city: DC 0.081, NYC 0.027, PHL 0.065. A per-tile scale varying by that
-much is itself evidence that no single global transform fits all scenes.
+**Three classes the 45-tile sample had to withhold now have coverage**: DC water (122,008 px), NYC ground (3,197,882 px) and NYC water (9,442,562 px). Nothing in the full split falls below the reportable floor.
 
-**[UNVERIFIED]** These numbers come from 45 val tiles (15 per city), not the
-full 1,076-tile val split, because only that subset has been converted locally.
-The per-city ordering is consistent and the margins are large, but the exact
-figures will move on the full split.
 
 ### 4.6 SRTM anchoring: built, and measured on real georeferenced imagery [VERIFIED 2026-09-24]
 

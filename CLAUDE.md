@@ -49,9 +49,13 @@ grid, relative or absolute.
 - [x] GAMUS converter (`tools/gamus_convert.py`) — HDF5 -> PNG + float32
       nDSM + uint8 labels, with a provenance MANIFEST.
 - [x] Stage 2 Tier C **GCP anchoring** (`src/stage2_calibration/`) — built and
-      measured on val: beats the oracle constant baseline in all three cities
-      (DC 9.59→7.18, NYC 6.52→5.57, PHL 4.24→2.62 RMSE m). See
-      `docs/PROJECT_CONTEXT.md` §4.2.
+      measured on the **whole frozen val split** (1,075 of 1,076 tiles,
+      2026-10-11): beats an oracle constant-height baseline fitted on the same
+      pixels in all three cities — DC 9.08→**6.50**,
+      NYC 7.46→**5.65**, PHL 3.30→**2.58** RMSE m —
+      and in 17 of 18 city-class pairs, the exception being DC water
+      (8.55 vs 8.42). Earlier 45-tile figures are superseded. See
+      `docs/PROJECT_CONTEXT.md` §4.3.
 - [x] Stage 3 platform (`src/webapp/`) — FastAPI upload -> Stage 1 -> Stage 2
       -> scene, progress reporting, embedded viewer, and height validation
       reusing the harness. `python run_webapp.py`. NOT yet: deployment
