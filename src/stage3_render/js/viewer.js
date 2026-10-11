@@ -13,6 +13,7 @@ import { Environment, exposureForTexture } from './environment.js';
 import { planFlight, sampleFlight } from './flythrough.js';
 import { accuracyNote } from './accuracy.js';
 import { errorDisplay, measurementContext, sceneCaveats } from './uncertainty.js';
+import { maskNote } from './landcover.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
@@ -292,7 +293,7 @@ function makeSurfaceMaterial(built, geometry) {
 /**
  * State where this scene's land-cover mask came from, or why it has none.
  *
- * Three outcomes have to stay distinguishable: GAMUS ground truth is measured,
+ * Three outcomes have to stay distinguishable: supplied labels are measured,
  * the model's output is predicted, and an absent mask has a reason. Showing a
  * prediction with the same weight as a measurement would be the same error this
  * project refuses everywhere else, and a blank panel where the resolution guard
@@ -305,16 +306,10 @@ function updateMaskNote() {
   const cover = state.data?.meta?.land_cover;
   if (!cover) { note.hidden = true; return; }
   note.hidden = false;
-  const label = {
-    'ground-truth': 'Land cover: <b>measured</b> (GAMUS ground-truth labels)',
-    model: 'Land cover: <b>predicted</b> by this project\'s own model',
-    none: 'Land cover: <b>none</b>',
-  }[cover.source] || 'Land cover';
-  const share = cover.class_share
-    ? ` Building ${(100 * cover.class_share.building).toFixed(1)}%, `
-      + `tree ${(100 * cover.class_share.tree).toFixed(1)}%.`
-    : '';
-  note.innerHTML = `${label}. ${cover.reason}${share}`;
+  // Wording and any dataset name come from the scene's own record; see
+  // landcover.js for why none of it is written here.
+  const described = maskNote(cover);
+  note.innerHTML = `${described.label}. ${described.reason}${described.share}`;
 }
 
 /**
