@@ -63,6 +63,9 @@
      swatch is an empty outline rather than a colour that means nothing. */
   .err-swatch[style*="transparent"] { border-style: dashed; }
   .err-value { margin-left: auto; text-align: right; max-width: 70%; }
+  /* A dimmed legend row is one the threshold has pushed below the highlight,
+     and it says so by looking the way the terrain looks. */
+  .err-row.dim { opacity: .45; }
   .err-prov, .err-caveat { margin-top: 6px; line-height: 1.4; }
   .muted { color: var(--muted); font-size: 11px; }
   #loading { position: fixed; inset: 0; display: grid; place-items: center;
@@ -159,6 +162,7 @@
   <div id="accuracy-note" class="note" hidden></div>
   <div id="scene-error-caveat" class="note" hidden></div>
   <div id="class-context" class="note" hidden></div>
+  <div id="slope-context" class="note" hidden></div>
 
   <h2>Expected error</h2>
   <div class="modes">
@@ -166,6 +170,18 @@
   </div>
   <div class="muted" id="err-note" style="margin-top:6px"></div>
   <div id="err-legend" hidden></div>
+
+  <h2>Slope map</h2>
+  <div class="modes">
+    <button id="slope-toggle" aria-pressed="false">Show slope</button>
+  </div>
+  <div class="muted" id="slope-note" style="margin-top:6px"></div>
+  <div id="slope-controls" hidden>
+    <label for="slope-threshold">Highlight slopes steeper than
+      <span id="slope-threshold-value">0°</span></label>
+    <input id="slope-threshold" type="range" min="0" max="45" step="5" value="0">
+  </div>
+  <div id="slope-legend" hidden></div>
 
   <h2>Mesh</h2>
   <label for="res">Resolution (vertices per axis)</label>

@@ -18,6 +18,11 @@ import {
   clampToDaylight, daylightLabel, daylightWindow, formatSolarTime,
   sceneSunContext, solarPosition, solarTimeToUTC, sunLabel,
 } from './sunpath.js';
+import {
+  DIMMED_ALPHA, HIGHLIGHT_ALPHA, SLOPE_RAMP, SMOOTHING_M, describeAspect,
+  slopeAt, slopeAvailability, slopeCaveat, slopeField, slopeLegend,
+  smoothHeights,
+} from './slope.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
@@ -79,6 +84,11 @@ const state = {
   // the scene's own angle, so Reset and the untouched state are the same
   // thing the viewer showed before this control existed.
   sun: null, sunDefault: null, sunWindow: null, sunFogTimer: 0,
+  // Slope map. `slopeSmoothed` is a copy of the heights, never the heights
+  // themselves; `slopeInfo` is the field both the overlay and the readout
+  // are painted and printed from.
+  slopeSmoothed: null, slopeInfo: null, slopeOverlay: null, slopeOn: false,
+  slopeThreshold: 0, slopeAvailable: false,
 };
 
 /**
@@ -170,8 +180,9 @@ function rebuildMesh() {
   state.mesh.receiveShadow = true;
   state.scene.add(state.mesh);
 
-  // The overlay shares this geometry, so a rebuild invalidates it.
+  // The overlays share this geometry, so a rebuild invalidates them.
   refreshErrorOverlay();
+  refreshSlopeOverlay();
 
   state.lastBuild = built;
   state.spacing = spacingFor(meta, built.gridWidth);
@@ -809,6 +820,13 @@ function overlayLines() {
   // The same sentence the panel shows, so a clip of an unreferenced scene
   // cannot acquire a date or a clock the viewer never had.
   if (state.sun) lines.push(`Sun: ${sunLabel(state.sun)}`);
+  if (state.slopeOn && state.slopeInfo) {
+    // A tinted clip has to carry what the tint is and what it is not.
+    lines.push(`Slope of the reconstructed surface, computed over ${SMOOTHING_M} m `
+      + `of ground${state.slopeThreshold > 0
+        ? `, highlighting slopes steeper than ${state.slopeThreshold}°` : ''}.`);
+    lines.push(slopeCaveat());
+  }
   if (state.errorOn && state.errorDisplay) {
     // A clip recorded with the tint on carries a colour the viewer must be
     // able to read. The words come with it or the colour means nothing.
@@ -829,8 +847,9 @@ function overlayLines() {
  *   when the overlay is off.
  */
 function overlayLegend() {
-  if (!state.errorOn) return [];
-  return [...document.querySelectorAll('#err-legend .err-row')].map((row) => ({
+  const host = state.slopeOn ? '#slope-legend' : '#err-legend';
+  if (!state.errorOn && !state.slopeOn) return [];
+  return [...document.querySelectorAll(`${host} .err-row`)].map((row) => ({
     label: row.dataset.label,
     value: row.dataset.value,
     colour: row.dataset.colour ? `rgb(${row.dataset.colour})` : null,
@@ -1149,6 +1168,7 @@ function refreshErrorOverlay() {
  */
 function setErrorOverlay(on) {
   state.errorOn = on && Boolean(state.errorDisplay && state.errorDisplay.available);
+  if (state.errorOn && state.slopeOn) setSlopeOverlay(false);
   el('err-toggle').setAttribute('aria-pressed', String(state.errorOn));
   el('err-toggle').textContent = state.errorOn
     ? 'Hide expected error' : 'Show expected error';
@@ -1183,6 +1203,234 @@ function updateClassContext() {
   box.hidden = false;
   box.innerHTML = `Land cover at this point: <b>${context.name}</b>.`
     + (context.lines.length ? `<br>${context.lines.join('<br>')}` : '');
+}
+
+/**
+ * Show slope and aspect for the point the user last measured at.
+ *
+ * Separate from the land-cover context because it is available on scenes
+ * that have no mask, and unavailable on scenes that have one but no metres.
+ *
+ * @returns {void}
+ */
+function updateSlopeContext() {
+  const box = el('slope-context');
+  const last = [...state.measurements].reverse().find((m) => m.tool === 'height');
+  const cell = state.pending || (last ? last.b : null);
+  const lines = cell ? slopeContext(cell) : [];
+  box.hidden = lines.length === 0;
+  box.innerHTML = lines.length
+    ? `${lines.join('<br>')}<br><span class="idx">${slopeCaveat()}</span>` : '';
+}
+
+/**
+ * How strongly the slope tint covers the photograph.
+ *
+ * A little lighter than the error overlay's: slope covers every pixel of a
+ * scene rather than a few classes of it, so the same opacity would bury the
+ * imagery entirely.
+ */
+const SLOPE_TINT_OPACITY = 0.46;
+
+/**
+ * Cells per sample when building the slope field.
+ *
+ * One: every cell, so the colour painted on a pixel and the angle printed
+ * when that pixel is clicked are the same number rather than one sampled a
+ * cell away. Subsampling by two was four times faster and put the two up to
+ * 1.6 degrees apart, which is a discrepancy a viewer can see and cannot
+ * explain.
+ *
+ * Affordable because it is built lazily: 73 ms for a 1024 scene and 400 ms
+ * for a 2500 one, paid the first time the overlay is switched on or a point
+ * is measured, not on every scene load.
+ */
+const SLOPE_SAMPLE_STEP = 1;
+
+/**
+ * Recompute what the slope control may offer for the loaded scene.
+ *
+ * The smoothed copy is built once per scene rather than per toggle: it is
+ * the expensive part, and both the overlay and the click readout need it.
+ *
+ * @returns {void}
+ */
+function refreshSlope() {
+  state.slopeSmoothed = null;
+  state.slopeInfo = null;
+  const meta = state.data ? state.data.meta : null;
+  const verdict = slopeAvailability(meta);
+  state.slopeAvailable = verdict.available;
+  el('slope-toggle').disabled = !verdict.available;
+  el('slope-controls').hidden = true;
+  if (!verdict.available) {
+    if (state.slopeOn) setSlopeOverlay(false);
+    el('slope-note').textContent = verdict.reason;
+    renderSlopeLegend();
+    return;
+  }
+  el('slope-note').textContent = `Slope of the reconstructed surface, computed `
+    + `over ${SMOOTHING_M} m of ground. ${slopeCaveat()}`;
+  renderSlopeLegend();
+}
+
+/**
+ * Build the smoothed grid and the slope field, once per scene.
+ *
+ * Lazy because it costs a few hundred milliseconds on a large scene and most
+ * demos never open the slope map; scene load stays as quick as it was.
+ *
+ * @returns {boolean} Whether a field is available.
+ */
+function ensureSlopeField() {
+  if (state.slopeInfo) return true;
+  if (!state.slopeAvailable || !state.data) return false;
+  const meta = state.data.meta;
+  // A copy. The stored heights are what every measurement and export reads.
+  state.slopeSmoothed = smoothHeights(state.data.heights, meta);
+  state.slopeInfo = slopeField(state.slopeSmoothed, meta, SLOPE_SAMPLE_STEP);
+  return true;
+}
+
+/**
+ * Draw the slope legend, dimming the classes the threshold excludes.
+ *
+ * @returns {void}
+ */
+function renderSlopeLegend() {
+  const host = el('slope-legend');
+  if (!state.slopeOn || !state.slopeInfo) {
+    host.hidden = true;
+    host.innerHTML = '';
+    return;
+  }
+  const rows = slopeLegend(state.slopeThreshold).map((row) => {
+    const swatch = `rgb(${row.colour.join(',')})`;
+    return `<div class="err-row${row.dimmed ? ' dim' : ''}" data-label="${row.label}"
+      data-value="" data-colour="${row.colour.join(',')}">
+        <span class="err-swatch" style="background:${swatch}"></span>
+        <span>${row.label}</span></div>`;
+  }).join('');
+  host.hidden = false;
+  host.innerHTML = '<div class="err-title">Slope of the surface</div>'
+    + rows + `<div class="idx err-caveat">${slopeCaveat()}</div>`;
+}
+
+/**
+ * Build the slope tint texture at the current threshold.
+ *
+ * @returns {THREE.DataTexture|null} The texture, or null when unavailable.
+ */
+function buildSlopeTexture() {
+  if (!state.slopeInfo) return null;
+  const { width, height } = state.data.meta;
+  const classes = state.slopeInfo.classes;
+  const degrees = state.slopeInfo.degrees;
+  const pixels = new Uint8Array(width * height * 4);
+  for (let row = 0; row < height; row += 1) {
+    // Written bottom-up: the photo texture is uploaded flipped, so the tint
+    // has to land on the same ground. Same convention as the error overlay.
+    const src = (height - 1 - row) * width;
+    const dst = row * width;
+    for (let col = 0; col < width; col += 1) {
+      const klass = classes[src + col];
+      if (klass < 0) continue;                 // no slope here: leave the photo
+      const colour = SLOPE_RAMP[klass];
+      const o = (dst + col) * 4;
+      pixels[o] = colour[0];
+      pixels[o + 1] = colour[1];
+      pixels[o + 2] = colour[2];
+      pixels[o + 3] = degrees[src + col] >= state.slopeThreshold
+        ? HIGHLIGHT_ALPHA : DIMMED_ALPHA;
+    }
+  }
+  const texture = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Add or remove the slope skin over the terrain.
+ *
+ * Shares the terrain's geometry buffer, exactly as the error overlay does, so
+ * it costs no vertices, cannot drift out of alignment, and leaves the terrain
+ * mesh and its material untouched.
+ *
+ * @returns {void}
+ */
+function refreshSlopeOverlay() {
+  if (state.slopeOverlay) {
+    state.scene.remove(state.slopeOverlay);
+    for (const material of [state.slopeOverlay.material].flat()) {
+      if (material.map) material.map.dispose();
+      material.dispose();
+    }
+    state.slopeOverlay = null;
+  }
+  if (!state.slopeOn || !state.mesh) return;
+  const texture = buildSlopeTexture();
+  if (!texture) return;
+
+  const skin = new THREE.MeshBasicMaterial({
+    map: texture, transparent: true, opacity: SLOPE_TINT_OPACITY,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1, side: THREE.FrontSide,
+  });
+  // Walls are extruded geometry, not ground: their UVs address the roof's
+  // texture, so tinting them would paint a wall with the slope of whatever
+  // is above it. Slope is a property of the height grid only.
+  const hidden = new THREE.MeshBasicMaterial({ visible: false });
+  const groups = state.mesh.geometry.groups.length;
+  const overlay = new THREE.Mesh(state.mesh.geometry,
+    groups > 1 ? [skin, hidden] : skin);
+  overlay.frustumCulled = false;
+  overlay.renderOrder = 2;
+  overlay.castShadow = false;
+  overlay.receiveShadow = false;
+  state.slopeOverlay = overlay;
+  state.scene.add(overlay);
+}
+
+/**
+ * Turn the slope overlay on or off.
+ *
+ * The two overlays are mutually exclusive: both tint the same surface, and
+ * two tints at once is a colour that means nothing.
+ *
+ * @param {boolean} on Whether to show it.
+ * @returns {void}
+ */
+function setSlopeOverlay(on) {
+  state.slopeOn = on && ensureSlopeField();
+  if (state.slopeOn && state.errorOn) setErrorOverlay(false);
+  el('slope-toggle').setAttribute('aria-pressed', String(state.slopeOn));
+  el('slope-toggle').textContent = state.slopeOn ? 'Hide slope' : 'Show slope';
+  el('slope-controls').hidden = !state.slopeOn;
+  refreshSlopeOverlay();
+  renderSlopeLegend();
+}
+
+/**
+ * Slope and aspect at a measured point, in the words the scene allows.
+ *
+ * @param {{col: number, row: number}} cell Raster cell.
+ * @returns {string[]} Lines to show, empty when the scene has no slope.
+ */
+function slopeContext(cell) {
+  if (!ensureSlopeField()) return [];
+  const meta = state.data.meta;
+  const g = slopeAt(state.slopeSmoothed, meta, cell);
+  if (!Number.isFinite(g.degrees)) return [];
+  const aspect = describeAspect(g.aspectDegrees, meta);
+  return [
+    `Slope here: <b>${g.degrees.toFixed(1)}°</b> (${g.percent.toFixed(0)}% grade), `
+    + `over ${SMOOTHING_M} m of ground.`,
+    `Faces <b>${aspect.text}</b>.`,
+  ];
 }
 
 /** Recording defaults. All three are overridable from the console for a
@@ -1245,8 +1493,9 @@ async function recordFlight() {
   const ctx = frame.getContext('2d');
   const caption = overlayLines();
   const legend = overlayLegend();
-  const legendTitle = state.errorOn
-    ? (el('err-legend').querySelector('.err-title')?.textContent || '') : '';
+  const legendHost = state.slopeOn ? 'slope-legend' : 'err-legend';
+  const legendTitle = (state.errorOn || state.slopeOn)
+    ? (el(legendHost).querySelector('.err-title')?.textContent || '') : '';
 
   // captureStream(0) means "only the frames I ask for", which is what makes
   // the result independent of how fast this machine renders.
@@ -1517,6 +1766,7 @@ function onMeasureClick(event) {
     drawMarkers();
     updateReadout();
     updateClassContext();
+    updateSlopeContext();
     return;
   }
   const meta = state.data.meta;
@@ -1529,6 +1779,7 @@ function onMeasureClick(event) {
   renderMeasurements();
   updateReadout();
   updateClassContext();
+  updateSlopeContext();
 }
 
 /**
@@ -1994,8 +2245,12 @@ async function loadAndShow(dir) {
   // disappearing.
   initSunControl();
   state.errorOn = false;
+  state.slopeOn = false;
   refreshErrorDisplay();
   setErrorOverlay(false);
+  refreshSlope();
+  setSlopeOverlay(false);
+  updateSlopeContext();
   rebuildMesh();
   refreshEnvironment();
   updateSunNote();
@@ -2100,6 +2355,13 @@ function bindUI() {
     el(id).addEventListener('change', () => sunFromAngles(false));
   }
   el('sun-reset').addEventListener('click', () => resetSun());
+  el('slope-toggle').addEventListener('click', () => setSlopeOverlay(!state.slopeOn));
+  el('slope-threshold').addEventListener('input', (e) => {
+    state.slopeThreshold = Number(e.target.value);
+    el('slope-threshold-value').textContent = `${state.slopeThreshold}°`;
+    refreshSlopeOverlay();
+    renderSlopeLegend();
+  });
 
   for (const tool of ['off', 'height', 'slope']) {
     el(`tool-${tool}`).addEventListener('click', () => setTool(tool));
@@ -2108,6 +2370,7 @@ function bindUI() {
     state.measurements = [];
     state.pending = null;
     updateClassContext();
+    updateSlopeContext();
     el('labels').innerHTML = '';
     drawMarkers();
     renderMeasurements();
@@ -2210,6 +2473,8 @@ async function main() {
   window.__flyApply = (t) => { if (state.flight) applyFlightPose(t); };
   // Harness only: the caption a recording would burn in, without recording.
   window.__captionLines = () => overlayLines();
+  // Harness only: recompute the point readout after poking state.pending.
+  window.__slopeRefresh = () => updateSlopeContext();
   window.__record = (opts) => {
     Object.assign(RECORDING, opts || {});
     return recordFlight();
