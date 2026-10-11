@@ -41,6 +41,19 @@ export const FALLBACK_SUN = { azimuthDeg: 75, elevationDeg: 22 };
 const SHADOW_MAP_SIZE = 2048;
 
 /**
+ * Ceiling on the low-sun shadow bias multiplier.
+ *
+ * The 1/sin(elevation) growth that cancels acne at a grazing sun also pushes
+ * a shadow away from whatever casts it. Six is where the two meet: enough to
+ * keep a five-degree sun clean, little enough that building shadows still
+ * touch their buildings.
+ */
+const MAX_GRAZING_BIAS = 6;
+
+/** How fast the fog colour closes on a new horizon sample, per second. */
+const FOG_BLEND_PER_SECOND = 6;
+
+/**
  * Distance in metres at which haze reaches roughly three-quarters opacity on a
  * scene whose units are real.
  *
@@ -322,6 +335,11 @@ export class Environment {
     scene.add(this.fill);
 
     this.scene.fog = new THREE.FogExp2(0x9fb8d0, 0.0001);
+    // Where the fog colour is heading. Sampling the horizon is too expensive
+    // to do on every frame of a drag, so the sample is taken occasionally and
+    // the colour eases toward it; snapping it instead put a visible jump in
+    // the middle of an otherwise smooth sunrise.
+    this.fogTarget = this.scene.fog.color.clone();
     this.angle = { ...FALLBACK_SUN, real: false };
   }
 
@@ -400,8 +418,18 @@ export class Environment {
     // Bias in world units, from how much ground one shadow texel covers. A
     // fixed bias either lets acne through on a large scene or detaches shadows
     // from their casters on a small one.
+    //
+    // Scaled by the sun's elevation as well. One shadow texel spans
+    // 1/sin(elevation) of depth across a flat surface, so the depth error that
+    // causes acne grows without bound as the sun approaches the horizon: at
+    // the old fixed multiple a 5-degree sun striped the whole apron. The
+    // factor is capped so that a low sun does not detach shadows from the
+    // buildings casting them, which is the failure in the other direction.
     const texelWorld = (2 * radius) / SHADOW_MAP_SIZE;
-    this.sun.shadow.normalBias = texelWorld * 1.5;
+    const grazing = Math.min(
+      MAX_GRAZING_BIAS,
+      1 / Math.max(Math.sin(THREE.MathUtils.degToRad(this.angle.elevationDeg)), 0.02));
+    this.sun.shadow.normalBias = texelWorld * 1.5 * grazing;
     this.sun.shadow.bias = -0.00005;
     this.sun.shadow.needsUpdate = true;
 
@@ -412,6 +440,30 @@ export class Environment {
       ? FOG_VISIBILITY_M
       : FOG_REACH_RELATIVE * extent;
     this.scene.fog.density = Math.sqrt(Math.log(4)) / reach;
+  }
+
+  /**
+   * Point the sun somewhere else, and move everything that follows it.
+   *
+   * Sky, shadow frustum and fog all depend on the sun, so they are updated
+   * together in one call: updating them from separate handlers is how a drag
+   * ends up with the sky at one time of day and the fog at another.
+   *
+   * @param {{azimuthDeg: number, elevationDeg: number, real: boolean}} angle
+   *   Where to put the sun.
+   * @param {number} exaggeration Current vertical exaggeration.
+   * @param {boolean} [resampleFog=true] Whether to re-read the horizon colour.
+   *   A drag passes false on most frames: the readback is a synchronous GPU
+   *   stall, and the fog colour changes slowly enough that sampling it on
+   *   every frame costs frame rate for no visible gain.
+   * @returns {void}
+   */
+  setSunAngle(angle, exaggeration, resampleFog = true) {
+    this.angle = { ...angle };
+    const direction = sunDirection(this.angle.azimuthDeg, this.angle.elevationDeg);
+    this.sky.material.uniforms.sunPosition.value.copy(direction);
+    this.updateForExaggeration(exaggeration);
+    if (resampleFog) this.matchFogToSky();
   }
 
   /**
@@ -430,9 +482,12 @@ export class Environment {
    * A slightly wrong fog colour is a cosmetic flaw; an exception here would
    * stop the scene loading.
    *
+   * @param {boolean} [immediate=true] Apply the new colour at once. False
+   *   sets it as a target for {@link stepFogBlend} to ease toward, which is
+   *   what a moving sun wants.
    * @returns {void}
    */
-  matchFogToSky() {
+  matchFogToSky(immediate = true) {
     const size = 32;
     let target = null;
     const previousTarget = this.renderer.getRenderTarget();
@@ -493,7 +548,8 @@ export class Environment {
         this.horizonDisplayed = displayed;
         const linear = inverseAcesFilmic(
           displayed, this.renderer.toneMappingExposure);
-        this.scene.fog.color.setRGB(...linear, THREE.LinearSRGBColorSpace);
+        this.fogTarget.setRGB(...linear, THREE.LinearSRGBColorSpace);
+        if (immediate) this.scene.fog.color.copy(this.fogTarget);
       }
     } catch (error) {
       console.warn('Sky sampling unavailable; keeping the previous fog colour.', error);
@@ -503,6 +559,23 @@ export class Environment {
       this.renderer.setRenderTarget(previousTarget);
       if (target) target.dispose();
     }
+  }
+
+  /**
+   * Ease the fog colour toward its target.
+   *
+   * Called once per rendered frame. The rate is fast enough that a settled
+   * sun looks right within a fifth of a second and slow enough that the
+   * catch-up reads as the light changing rather than as a cut.
+   *
+   * @param {number} dt Seconds since the previous frame.
+   * @returns {void}
+   */
+  stepFogBlend(dt) {
+    const colour = this.scene.fog.color;
+    if (!this.fogTarget || colour.equals(this.fogTarget)) return;
+    const t = Math.min(1, Math.max(0, dt * FOG_BLEND_PER_SECOND));
+    colour.lerp(this.fogTarget, t);
   }
 
   /**
@@ -530,6 +603,7 @@ export class Environment {
     if (!this.horizonDisplayed) return;
     const linear = inverseAcesFilmic(
       this.horizonDisplayed, this.renderer.toneMappingExposure);
-    this.scene.fog.color.setRGB(...linear, THREE.LinearSRGBColorSpace);
+    this.fogTarget.setRGB(...linear, THREE.LinearSRGBColorSpace);
+    this.scene.fog.color.copy(this.fogTarget);
   }
 }

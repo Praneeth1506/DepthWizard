@@ -9,11 +9,15 @@
  */
 
 import * as THREE from 'three';
-import { Environment, exposureForTexture } from './environment.js';
+import { Environment, exposureForTexture, sunAngleFor } from './environment.js';
 import { planFlight, sampleFlight } from './flythrough.js';
 import { accuracyNote } from './accuracy.js';
 import { errorDisplay, measurementContext, sceneCaveats } from './uncertainty.js';
 import { maskNote } from './landcover.js';
+import {
+  clampToDaylight, daylightLabel, daylightWindow, formatSolarTime,
+  sceneSunContext, solarPosition, solarTimeToUTC, sunLabel,
+} from './sunpath.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
@@ -71,6 +75,10 @@ const state = {
   // Expected-error overlay. `classError` is the measured file, fetched once;
   // `errorDisplay` is what may be shown for the scene now loaded.
   classError: null, errorDisplay: null, errorOverlay: null, errorOn: false,
+  // Sun control. `sun` is where the control currently points; `sunDefault` is
+  // the scene's own angle, so Reset and the untouched state are the same
+  // thing the viewer showed before this control existed.
+  sun: null, sunDefault: null, sunWindow: null, sunFogTimer: 0,
 };
 
 /**
@@ -352,16 +360,176 @@ function updateWallNote() {
  * @returns {void}
  */
 function updateSunNote() {
-  const lighting = state.data?.meta?.lighting;
-  const angle = state.environment?.angle;
-  if (!angle) return;
-  el('sun-note').innerHTML = angle.real
-    ? `Sun at <b>${angle.elevationDeg.toFixed(0)}&deg;</b> elevation, bearing `
-      + `${angle.azimuthDeg.toFixed(0)}&deg; &mdash; the real position over `
-      + `${lighting.latitude.toFixed(2)}, ${lighting.longitude.toFixed(2)}. `
-      + 'Lighting is cosmetic and says nothing about accuracy.'
-    : 'This scene has no coordinates, so the sun angle is chosen for legibility, '
-      + 'not computed. Lighting is cosmetic.';
+  const sun = state.sun;
+  if (!sun) return;
+  // One sentence, from sunpath.js, so the panel and any recorded caption
+  // cannot describe the sun differently -- in particular cannot differ about
+  // whether there is a time of day at all.
+  el('sun-readout').textContent = sunLabel(sun);
+  el('sun-note').innerHTML = sun.mode === 'solar'
+    ? `The real sun over <b>${sun.latitude.toFixed(2)}, ${sun.longitude.toFixed(2)}</b> `
+      + 'at the date and time set above. Lighting is cosmetic: shadow direction '
+      + 'says nothing about the accuracy of the surface it falls on.'
+    : 'This scene has no coordinates, so there is no real sun to compute and '
+      + 'no date or time to show. The angle below is chosen for legibility. '
+      + 'Lighting is cosmetic.';
+}
+
+/**
+ * Milliseconds of stillness before the fog colour is re-sampled.
+ *
+ * Sampling the horizon means rendering the sky to a target and reading it
+ * back, which stalls the GPU. At 60 Hz during a drag that is a visible frame
+ * rate cost for a colour that moves slowly, so the sky and shadows follow the
+ * slider on every frame and the fog catches up when the hand stops.
+ */
+const SUN_FOG_SETTLE_MS = 120;
+
+/**
+ * Point the sun where the control says, and update everything downstream.
+ *
+ * @param {boolean} [settling=true] Whether to re-sample the fog after a pause
+ *   rather than immediately. True while dragging.
+ * @returns {void}
+ */
+function applySun(settling = true) {
+  if (!state.environment || !state.sun) return;
+  state.environment.setSunAngle({
+    azimuthDeg: state.sun.azimuthDeg,
+    elevationDeg: state.sun.elevationDeg,
+    real: state.sun.mode === 'solar',
+  }, state.exaggeration, !settling);
+  if (settling) {
+    clearTimeout(state.sunFogTimer);
+    state.sunFogTimer = setTimeout(() => {
+      // Sampled as a target, not applied outright: stepFogBlend eases the
+      // colour over the next few frames so the catch-up is not a cut.
+      state.environment.matchFogToSky(false);
+    }, SUN_FOG_SETTLE_MS);
+  }
+  updateSunNote();
+}
+
+/**
+ * Recompute the sun from the date and time controls.
+ *
+ * Only ever called for a scene that records coordinates; the illustrative
+ * branch has no date or time to read.
+ *
+ * @param {boolean} [settling=true] Passed through to {@link applySun}.
+ * @returns {void}
+ */
+function sunFromClock(settling = true) {
+  const { latitude, longitude } = state.sun;
+  const dateISO = el('sun-date').value || state.sun.dateISO;
+  state.sunWindow = daylightWindow(latitude, longitude, dateISO);
+  const slider = el('sun-time');
+  // The slider spans the daylight the place and date actually have, so the
+  // sun cannot be dragged below the horizon and lit from underneath.
+  const night = state.sunWindow.kind === 'polar-night';
+  slider.min = String(Math.round(state.sunWindow.startMinutes));
+  slider.max = String(Math.round(state.sunWindow.endMinutes));
+  slider.disabled = night;
+  const minutes = clampToDaylight(Number(slider.value), state.sunWindow);
+  slider.value = String(Math.round(minutes));
+
+  const label = daylightLabel(state.sunWindow);
+  el('sun-daylight').hidden = !label;
+  el('sun-daylight').textContent = label;
+  if (night) {
+    // Nothing to show: keep the last usable sun rather than lighting the
+    // terrain from below the horizon.
+    el('sun-time-value').textContent = '--:--';
+    return;
+  }
+
+  const when = solarTimeToUTC(dateISO, minutes, longitude);
+  const position = solarPosition(latitude, longitude, when);
+  state.sun = {
+    ...state.sun, dateISO, minutes, instant: when.toISOString(), ...position,
+  };
+  el('sun-time-value').textContent = formatSolarTime(minutes);
+  applySun(settling);
+}
+
+/**
+ * Read the azimuth and elevation sliders of an unreferenced scene.
+ *
+ * @param {boolean} [settling=true] Passed through to {@link applySun}.
+ * @returns {void}
+ */
+function sunFromAngles(settling = true) {
+  state.sun = {
+    ...state.sun,
+    azimuthDeg: Number(el('sun-azimuth').value),
+    elevationDeg: Number(el('sun-elevation').value),
+  };
+  applySun(settling);
+}
+
+/**
+ * Put the control back to the scene's own sun.
+ *
+ * @returns {void}
+ */
+function resetSun() {
+  state.sun = { ...state.sunDefault };
+  syncSunControls();
+  applySun(false);
+}
+
+/**
+ * Make the controls show the state the sun is actually in.
+ *
+ * @returns {void}
+ */
+function syncSunControls() {
+  const solar = state.sun.mode === 'solar';
+  el('sun-solar').hidden = !solar;
+  el('sun-free').hidden = solar;
+  if (solar) {
+    el('sun-date').value = state.sun.dateISO;
+    state.sunWindow = daylightWindow(
+      state.sun.latitude, state.sun.longitude, state.sun.dateISO);
+    el('sun-time').min = String(Math.round(state.sunWindow.startMinutes));
+    el('sun-time').max = String(Math.round(state.sunWindow.endMinutes));
+    el('sun-time').value = String(Math.round(state.sun.minutes));
+    el('sun-time-value').textContent = formatSolarTime(state.sun.minutes);
+    const label = daylightLabel(state.sunWindow);
+    el('sun-daylight').hidden = !label;
+    el('sun-daylight').textContent = label;
+  } else {
+    el('sun-azimuth').value = String(Math.round(state.sun.azimuthDeg));
+    el('sun-elevation').value = String(state.sun.elevationDeg.toFixed(1));
+    el('sun-daylight').hidden = true;
+  }
+}
+
+/**
+ * Prepare the sun control for a newly loaded scene.
+ *
+ * The default is whatever the viewer would have lit this scene with anyway,
+ * so a scene that nobody touches looks exactly as it did before this control
+ * existed.
+ *
+ * @returns {void}
+ */
+function initSunControl() {
+  const meta = state.data.meta;
+  const fallback = sunAngleFor(meta.lighting);
+  // The date and time come from the scene's recorded instant, but the angle
+  // itself stays the one the viewer already used: this module's solar
+  // position differs from the stored astral value by about 0.03 degrees of
+  // elevation (refraction), and an untouched scene has to render identically
+  // to how it rendered before this control existed.
+  state.sunDefault = {
+    ...sceneSunContext(meta, fallback),
+    azimuthDeg: fallback.azimuthDeg,
+    elevationDeg: fallback.elevationDeg,
+  };
+  state.sun = { ...state.sunDefault };
+  syncSunControls();
+  updateSunNote();
 }
 
 /**
@@ -638,6 +806,9 @@ function overlayLines() {
     sceneCaveats(state.classError, state.data.meta).forEach((c) => lines.push(c));
   }
   if (!el('mask-note').hidden) lines.push(strip(el('mask-note').innerHTML));
+  // The same sentence the panel shows, so a clip of an unreferenced scene
+  // cannot acquire a date or a clock the viewer never had.
+  if (state.sun) lines.push(`Sun: ${sunLabel(state.sun)}`);
   if (state.errorOn && state.errorDisplay) {
     // A clip recorded with the tint on carries a colour the viewer must be
     // able to read. The words come with it or the colour means nothing.
@@ -1649,6 +1820,7 @@ function animate() {
   else if (state.orbit.enabled) state.orbit.update();
 
   if (state.measurements.length) updateLabels();
+  state.environment?.stepFogBlend(dt);
   state.renderer.render(state.scene, state.camera);
 }
 
@@ -1820,6 +1992,7 @@ async function loadAndShow(dir) {
   // Availability is decided before the mesh is built, so a scene that cannot
   // offer the overlay never builds one -- and the control says why instead of
   // disappearing.
+  initSunControl();
   state.errorOn = false;
   refreshErrorDisplay();
   setErrorOverlay(false);
@@ -1919,6 +2092,14 @@ function bindUI() {
     rebuildMesh();
   });
   el('err-toggle').addEventListener('click', () => setErrorOverlay(!state.errorOn));
+  el('sun-date').addEventListener('change', () => sunFromClock(false));
+  el('sun-time').addEventListener('input', () => sunFromClock(true));
+  el('sun-time').addEventListener('change', () => sunFromClock(false));
+  for (const id of ['sun-azimuth', 'sun-elevation']) {
+    el(id).addEventListener('input', () => sunFromAngles(true));
+    el(id).addEventListener('change', () => sunFromAngles(false));
+  }
+  el('sun-reset').addEventListener('click', () => resetSun());
 
   for (const tool of ['off', 'height', 'slope']) {
     el(`tool-${tool}`).addEventListener('click', () => setTool(tool));
@@ -2027,6 +2208,8 @@ async function main() {
   // Harness only: land a frame at an exact point on the path, so screenshots
   // are reproducible rather than whatever the clock happened to reach.
   window.__flyApply = (t) => { if (state.flight) applyFlightPose(t); };
+  // Harness only: the caption a recording would burn in, without recording.
+  window.__captionLines = () => overlayLines();
   window.__record = (opts) => {
     Object.assign(RECORDING, opts || {});
     return recordFlight();
