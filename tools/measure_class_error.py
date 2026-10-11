@@ -49,6 +49,7 @@ from stage1_depth import (  # noqa: E402
     select_device,
 )
 from stage2_calibration import GCPCalibrator  # noqa: E402
+from stage2_calibration.anchors import sample_anchors  # noqa: E402
 from gamus_convert import (  # noqa: E402
     ConversionError,
     convert_tile,
@@ -56,6 +57,7 @@ from gamus_convert import (  # noqa: E402
 )
 from validation import (  # noqa: E402
     GAMUS_CLASS_NAMES,
+    ConstantPredictor,
     EvaluationReport,
     GamusGroundTruth,
     MaskRule,
@@ -223,6 +225,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-tiles", type=int, default=None, metavar="N",
                         help="Stop after this many tiles of the split. Recorded "
                              "in the output, which states the coverage it has.")
+    parser.add_argument("--baseline-against", default=None, metavar="JSON",
+                        help="Score the constant-height oracle baseline instead "
+                             "of the model, on the same tiles and the same "
+                             "pixels as this completed run, fitting one "
+                             "constant per city from its own statistics.")
     parser.add_argument("--output", metavar="JSON",
                         default="src/stage3_render/data/class_error.json",
                         help="Where to write the result. The default is inside "
@@ -290,6 +297,82 @@ def convert_available(root: Path, output_dir: Path) -> list[dict[str, str]]:
             logger.warning("%s: not converted (%s)", triplet.stem, exc)
             rejected.append({"stem": triplet.stem, "reason": str(exc)})
     return rejected
+
+def oracle_constants(model_run: Path) -> dict[str, float]:
+    """Fit a constant-height baseline per city from a completed model run.
+
+    The constant is the pixel-weighted mean truth height over exactly the
+    pixels that run scored, read from its per-tile statistics. Fitting on the
+    split being scored makes this an **oracle** baseline -- the hardest
+    constant to beat -- which is what PROJECT_CONTEXT 4.2 compared against and
+    the only fair comparison for a method scored on the same pixels.
+
+    Per city rather than one global constant, for the same reason the harness
+    never pools cities: DC, NYC and PHL use three different nDSM conventions,
+    and a single constant would flatter whichever city it happened to suit.
+
+    Args:
+        model_run: A class_error.json written by this tool.
+
+    Returns:
+        City to constant height in metres.
+
+    Raises:
+        RuntimeError: If the file carries no per-tile statistics.
+    """
+    document = json.loads(model_run.read_text())
+    totals: dict[str, list[float]] = {}
+    for tile in document.get("per_tile", []):
+        overall = tile.get("overall")
+        if not overall or tile.get("skipped_reason"):
+            continue
+        city = tile["city"]
+        n = float(overall["n_pixels"])
+        entry = totals.setdefault(city, [0.0, 0.0])
+        entry[0] += overall["truth_mean"] * n
+        entry[1] += n
+    if not totals:
+        raise RuntimeError(f"{model_run} has no per-tile statistics to fit on.")
+    return {city: total / n for city, (total, n) in totals.items()}
+
+
+def baseline_batch(
+    stems: Sequence[str], truth: GamusGroundTruth, calibrator: GCPCalibrator,
+    rule: MaskRule, splits: Any, notes: list[dict[str, Any]],
+) -> dict[str, np.ndarray]:
+    """Reproduce one batch's anchor masks, without running Stage 1.
+
+    The baseline has to be scored on the same pixels as the model, which means
+    excluding the same control points. Anchors are drawn from the masking
+    rule's valid region with a seed derived from the tile stem, so they are
+    reproducible from the ground truth alone -- no depth map, and no model.
+
+    Args:
+        stems: Tiles in this batch.
+        truth: Ground truth for them.
+        calibrator: Configured exactly as the model run was, for its seeding.
+        rule: Masking rule.
+        splits: Frozen splits, for recording which split each tile is in.
+        notes: Per-tile provenance, appended to in place.
+
+    Returns:
+        Anchor mask per stem.
+    """
+    anchors: dict[str, np.ndarray] = {}
+    for stem in stems:
+        tile = truth.load(stem)
+        eligible = apply_mask(tile.ndsm, tile.labels, rule).valid
+        if not eligible.any():
+            logger.warning("%s: nothing eligible, skipped", stem)
+            continue
+        chosen = sample_anchors(
+            eligible, calibrator.n_anchors, calibrator.strategy,
+            seed=calibrator._seed_for(stem),           # noqa: SLF001
+        )
+        anchors[stem] = chosen.mask
+        notes.append({"stem": stem, "city": tile.city, "split": split_of(splits, stem)})
+        logger.info("  %s (%s): anchors reproduced", stem, tile.city)
+    return anchors
 
 def measure_batch(
     stems: Sequence[str], truth: GamusGroundTruth, truth_dir: Path,
@@ -389,12 +472,21 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("No tiles found in %s", truth_dir)
         return EXIT_FAILURE
 
+    baseline = None
     config = load_config(args.config)
     if args.model_size:
         config = dataclasses.replace(config, model_size=args.model_size)
-    device = select_device(config.device)
-    logger.info("Device %s, checkpoint %s", device.kind, config.model_size)
-    model = DepthAnythingV2(config, device)
+    if args.baseline_against:
+        # The baseline needs no depth map, so no checkpoint is loaded: it is
+        # the ground truth's own mean, scored on the model's pixels.
+        baseline = oracle_constants(Path(args.baseline_against).expanduser())
+        logger.info("Oracle constants per city: %s",
+                    {c: round(v, 3) for c, v in baseline.items()})
+        model = None
+    else:
+        device = select_device(config.device)
+        logger.info("Device %s, checkpoint %s", device.kind, config.model_size)
+        model = DepthAnythingV2(config, device)
 
     truth = None if fetch_index is not None else GamusGroundTruth(truth_dir)
 
@@ -422,25 +514,43 @@ def main(argv: list[str] | None = None) -> int:
             truth_dir = stage_gt
             truth = GamusGroundTruth(truth_dir)
         logger.info("batch %d-%d of %d", start + 1, start + len(batch), len(stems))
-        measured = measure_batch(batch, truth, truth_dir, config, model, calibrator,
-                                 rule, splits, tile_notes)
-        if measured is None:
-            continue
-        heights, anchors = measured
+        if baseline is not None:
+            anchors = baseline_batch(batch, truth, calibrator, rule, splits, tile_notes)
+            if not anchors:
+                continue
+            heights = {}
 
-        def predictor(stem: str, shape: tuple[int, int],
-                      _heights: dict[str, np.ndarray] = heights) -> Prediction:
-            """Return the calibrated heights for a tile."""
-            return Prediction(_heights[stem], "metres", stem,
-                              producer=f"Tier C GCP ({args.anchors} anchors)")
+            def predictor(stem: str, shape: tuple[int, int],
+                          _city: Any = truth) -> Prediction:
+                """Return this tile's city's constant, everywhere."""
+                city = _city.load(stem).city
+                constant = ConstantPredictor(
+                    value=baseline[city], name=f"oracle-constant-{city}",
+                    fitted_on="the same val pixels this is scored on")
+                return constant.predict(stem, shape)
+        else:
+            measured = measure_batch(batch, truth, truth_dir, config, model, calibrator,
+                                     rule, splits, tile_notes)
+            if measured is None:
+                continue
+            heights, anchors = measured
+
+            def predictor(stem: str, shape: tuple[int, int],
+                          _heights: dict[str, np.ndarray] = heights) -> Prediction:
+                """Return the calibrated heights for a tile."""
+                return Prediction(_heights[stem], "metres", stem,
+                                  producer=f"Tier C GCP ({args.anchors} anchors)")
 
         try:
             # One report per batch, then merged: the tiles carry their own
             # accumulators, so pooling them here is the harness's own
             # aggregation over the whole split, not an average of averages.
             batch_report = evaluate(
-                predictor, truth, list(heights), rule,
-                producer=(f"Tier C GCP, {args.anchors} anchors, {args.strategy}, "
+                predictor, truth, list(anchors if baseline is not None else heights), rule,
+                producer=("oracle constant-height baseline, one constant per "
+                          "city, fitted on the scored pixels"
+                          if baseline is not None else
+                          f"Tier C GCP, {args.anchors} anchors, {args.strategy}, "
                           f"{args.fitter}"),
                 exclude_pixels=lambda stem, _a=anchors: _a[stem],
             )
@@ -495,7 +605,18 @@ def main(argv: list[str] | None = None) -> int:
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "produced_by": "tools/measure_class_error.py",
         "pipeline": "Stage 1 Depth Anything V2 -> Tier C GCP -> validation harness",
-        "stage1": model.provenance(),
+        "stage1": model.provenance() if model is not None else None,
+        "baseline": None if baseline is None else {
+            "kind": "constant height, one per city",
+            "constants_m": {city: round(v, 6) for city, v in baseline.items()},
+            "fitted_on": ("the pixel-weighted mean truth height over exactly the "
+                          "pixels the model run scored, read from its per-tile "
+                          "statistics -- an ORACLE constant, fitted on the split "
+                          "it is scored on, which is the hardest constant to beat"),
+            "model_run": str(args.baseline_against),
+            "anchors_excluded": ("the same control points the model run excluded, "
+                                 "reproduced from the tile stem's seed"),
+        },
         "calibration": {
             "tier": "C (GCP anchoring)",
             "n_anchors": args.anchors,
