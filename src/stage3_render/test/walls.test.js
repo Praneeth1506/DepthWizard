@@ -48,6 +48,25 @@ function wallTriangles(built) {
   return out;
 }
 
+/**
+ * Footprint roof triangles, which sit at the end of the terrain range.
+ *
+ * @param {object} built Result of buildTerrainGeometry.
+ * @returns {number[][][]} Each triangle as three [x, y, z] points.
+ */
+function roofTriangles(built) {
+  const count = (built.stats.roofTriangleCount || 0) * 3;
+  const out = [];
+  for (let i = built.terrainIndexCount - count; i < built.terrainIndexCount; i += 3) {
+    out.push([0, 1, 2].map((k) => {
+      const v = built.indices[i + k];
+      return [built.positions[v * 3], built.positions[v * 3 + 1],
+        built.positions[v * 3 + 2]];
+    }));
+  }
+  return out;
+}
+
 /** @returns {object} A built plateau with walls on. */
 function builtPlateau(overrides = {}) {
   const { heights, width, height } = plateau();
@@ -252,7 +271,7 @@ test('class mask gate, the seam for segmentation', async (t) => {
       heights, width, height, resolution: 16, spacing: 1,
       walls: {
         enabled: true, minRise: 2, minGradient: 2, edgeSpan: 0,
-        classMask: mask, wallClasses: [2],
+        mode: 'gradient', classMask: mask, wallClasses: [2],
       },
     });
     assert.equal(built.stats.walledCells, 0);
@@ -273,7 +292,7 @@ test('class mask gate, the seam for segmentation', async (t) => {
       heights, width, height, resolution: 16, spacing: 1,
       walls: {
         enabled: true, minRise: 2, minGradient: 2, edgeSpan: 0,
-        classMask: mask, wallClasses: [2],
+        mode: 'gradient', classMask: mask, wallClasses: [2],
       },
     });
     assert.ok(built.stats.walledCells > 0, 'the roof class should still wall');
@@ -382,5 +401,170 @@ test('windowExtremes', async (t) => {
     const { min, max } = windowExtremes(v, 5, 1, 1);
     assert.ok(Number.isNaN(max[1]) && Number.isNaN(max[2]) && Number.isNaN(max[3]));
     assert.ok(Number.isFinite(max[0]) && Number.isFinite(min[4]));
+  });
+});
+
+test('footprint extrusion, which the mask makes possible', async (t) => {
+  const SIZE = 40;
+  const BUILDING = 3;
+  const GROUND = 1;
+
+  /**
+   * A blurred-edged block with a matching land-cover mask.
+   *
+   * The heights ramp exactly as a depth model's do, so this is the case the
+   * gradient path cannot handle. The mask states the footprint crisply.
+   *
+   * @param {number} bandPx Transition width in the heights.
+   * @returns {{heights: Float32Array, mask: Uint8Array, width: number, height: number}} Inputs.
+   */
+  function blockWithMask(bandPx = 6) {
+    const heights = new Float32Array(SIZE * SIZE);
+    const mask = new Uint8Array(SIZE * SIZE).fill(GROUND);
+    const mid = SIZE / 2;
+    for (let r = 0; r < SIZE; r += 1) {
+      for (let c = 0; c < SIZE; c += 1) {
+        const d = Math.max(Math.abs(r - mid), Math.abs(c - mid)) - 8;
+        const t = Math.min(Math.max(1 - d / bandPx, 0), 1);
+        heights[r * SIZE + c] = 12 * t;
+        if (d <= 0) mask[r * SIZE + c] = BUILDING;
+      }
+    }
+    return { heights, mask, width: SIZE, height: SIZE };
+  }
+
+  /**
+   * @param {object} over Wall option overrides.
+   * @returns {object} Built geometry.
+   */
+  function build(over = {}) {
+    const { heights, mask, width, height } = blockWithMask();
+    return buildTerrainGeometry({
+      heights, width, height, resolution: SIZE, spacing: 0.33,
+      walls: {
+        enabled: true, minRise: 2, classMask: mask,
+        buildingClass: BUILDING, mode: 'footprint', ...over,
+      },
+    });
+  }
+
+  await t.test('a mask produces walls where a gradient cannot', () => {
+    const footprint = build();
+    const gradient = build({ mode: 'gradient', minGradient: 2, edgeSpan: 0 });
+    assert.equal(footprint.stats.wallMode, 'footprint');
+    assert.ok(footprint.stats.walledCells > 0);
+    assert.ok(footprint.stats.roofTriangleCount > 0);
+    assert.ok(footprint.stats.walledCells > gradient.stats.walledCells,
+      `footprint ${footprint.stats.walledCells} vs gradient ${gradient.stats.walledCells}`);
+  });
+
+  await t.test('the roof is flat across the whole footprint', () => {
+    // The point of taking shape from the mask: a noisy depth map must not make
+    // a lumpy roof.
+    const built = build();
+    const roofYs = new Set();
+    for (const tri of roofTriangles(built)) {
+      const ys = tri.map((p) => p[1]);
+      assert.ok(Math.max(...ys) - Math.min(...ys) < 1e-6, 'roof must be level');
+      roofYs.add(ys[0].toFixed(3));
+    }
+    assert.ok(roofYs.size > 0, 'no roof was emitted');
+    assert.equal(roofYs.size, 1, `roof sits at ${[...roofYs].join(', ')}`);
+  });
+
+  await t.test('the roof keeps the photo texture, not the wall material', () => {
+    // A roof drawn in flat wall colour throws away the aerial image, which is
+    // the whole point of the texture. Roofs therefore carry real UVs and live
+    // in the terrain draw group.
+    const built = build();
+    const count = (built.stats.roofTriangleCount || 0) * 3;
+    assert.ok(count > 0);
+    let nonZeroUv = 0;
+    for (let i = built.terrainIndexCount - count; i < built.terrainIndexCount; i += 1) {
+      const v = built.indices[i];
+      if (built.uvs[v * 2] !== 0 || built.uvs[v * 2 + 1] !== 0) nonZeroUv += 1;
+    }
+    assert.ok(nonZeroUv > 0, 'roof vertices have placeholder UVs');
+    // And the wall faces, which have no facade imagery, do not.
+    for (const tri of wallTriangles(built)) {
+      const ys = tri.map((p) => p[1]);
+      assert.ok(Math.max(...ys) - Math.min(...ys) > 1e-6,
+        'only vertical faces belong in the wall group');
+    }
+  });
+
+  await t.test('walls are vertical and reach the ground beside the building', () => {
+    const built = build();
+    let sides = 0;
+    for (const tri of wallTriangles(built)) {
+      const ys = tri.map((p) => p[1]);
+      if (Math.max(...ys) - Math.min(...ys) < 1e-6) continue;
+      sides += 1;
+      const dx = Math.max(...tri.map((p) => p[0])) - Math.min(...tri.map((p) => p[0]));
+      const dz = Math.max(...tri.map((p) => p[2])) - Math.min(...tri.map((p) => p[2]));
+      assert.ok(dx < 1e-6 || dz < 1e-6, 'a footprint wall must be vertical');
+    }
+    assert.ok(sides > 0);
+    const ys = wallTriangles(built).flat().map((p) => p[1]);
+    assert.ok(Math.min(...ys) < 2, `wall bottomed at ${Math.min(...ys)}`);
+    assert.ok(Math.max(...ys) > 9, `wall topped at ${Math.max(...ys)}`);
+  });
+
+  await t.test('only the footprint perimeter gets vertical faces', () => {
+    // Interior cells contribute a roof patch and no sides, so a big building
+    // costs its outline rather than its area.
+    const built = build();
+    const roofs = roofTriangles(built).length;
+    const walls = wallTriangles(built).length;
+    assert.ok(roofs > walls, `${roofs} roof vs ${walls} wall triangles`);
+  });
+
+  await t.test('non-building classes are never extruded', () => {
+    const { heights, width, height } = blockWithMask();
+    // Same heights, but the block is labelled tree.
+    const mask = new Uint8Array(width * height).fill(GROUND);
+    const mid = SIZE / 2;
+    for (let r = 0; r < SIZE; r += 1) {
+      for (let c = 0; c < SIZE; c += 1) {
+        if (Math.max(Math.abs(r - mid), Math.abs(c - mid)) - 8 <= 0) {
+          mask[r * SIZE + c] = 6;                 // tree
+        }
+      }
+    }
+    const built = buildTerrainGeometry({
+      heights, width, height, resolution: SIZE, spacing: 0.33,
+      walls: { enabled: true, minRise: 2, classMask: mask,
+        buildingClass: BUILDING, mode: 'footprint' },
+    });
+    assert.equal(built.stats.walledCells, 0, 'tree canopy must stay rounded');
+  });
+
+  await t.test('a footprint shorter than the threshold is left alone', () => {
+    const heights = new Float32Array(SIZE * SIZE).fill(0);
+    const mask = new Uint8Array(SIZE * SIZE).fill(GROUND);
+    const mid = SIZE / 2;
+    for (let r = 0; r < SIZE; r += 1) {
+      for (let c = 0; c < SIZE; c += 1) {
+        if (Math.max(Math.abs(r - mid), Math.abs(c - mid)) - 8 <= 0) {
+          mask[r * SIZE + c] = BUILDING;
+          heights[r * SIZE + c] = 0.4;            // below minRise
+        }
+      }
+    }
+    const built = buildTerrainGeometry({
+      heights, width: SIZE, height: SIZE, resolution: SIZE, spacing: 0.33,
+      walls: { enabled: true, minRise: 2, classMask: mask,
+        buildingClass: BUILDING, mode: 'footprint' },
+    });
+    assert.equal(built.stats.walledCells, 0);
+  });
+
+  await t.test('no mask means the gradient path, not a crash', () => {
+    const { heights, width, height } = blockWithMask();
+    const built = buildTerrainGeometry({
+      heights, width, height, resolution: SIZE, spacing: 0.33,
+      walls: { enabled: true, minRise: 2, mode: 'footprint' },
+    });
+    assert.equal(built.stats.wallMode, 'gradient');
   });
 });

@@ -88,6 +88,25 @@ export const WALL_DEFAULTS = {
   /** Class ids that may produce walls. Ignored when `classMask` is null. */
   wallClasses: null,
   /**
+   * `"footprint"` or `"gradient"`.
+   *
+   * Footprint extrusion takes building outlines from the class mask and is the
+   * default whenever a mask exists, because gradient detection provably cannot
+   * work on depth-model output (see `edgeSpan`). The gradient path is kept for
+   * comparison and is the only option when no mask is available.
+   */
+  mode: "footprint",
+  /** Class id treated as building. GAMUS numbering: 3. */
+  buildingClass: 3,
+  /**
+   * How far outside a footprint to search for ground, in metres.
+   *
+   * Must exceed the width of the depth model's edge ramp, or the wall's base
+   * lands partway up the building: measured, sampling only the adjacent ring
+   * put a 12 m block's wall base at 10 m.
+   */
+  skirtSpan: 6.0,
+  /**
    * Half-width, in source pixels, of the window the rise is measured across.
    *
    * **Measured, and the single most important number here.** Depth Anything
@@ -392,6 +411,251 @@ export function buildWallGeometry(options) {
 }
 
 /**
+ * Extrude walls at building *footprints* rather than at height discontinuities.
+ *
+ * **Why this replaces the gradient path.** Depth Anything produces no sharp
+ * edges. Measured on scene 01: the largest height change between two adjacent
+ * pixels anywhere in the raster is 4.3 m against buildings 12 m tall, and edges
+ * ramp over a band 4 px wide at the median. There is no discontinuity to
+ * detect, so detection was always going to be partial. A land-cover mask says
+ * where the building *is*, which sidesteps the problem rather than fighting it:
+ * **shape comes from the mask, height from the data.**
+ *
+ * A cell is inside the footprint when its four corners are all building class.
+ * Boundary cells -- inside, with at least one non-building neighbour -- get the
+ * vertical faces. Roof height is a robust statistic of the heights *within the
+ * footprint region*, not of the cell, so a roof stays flat across a building
+ * even where the depth map is noisy, and a wall descends to the ground beside
+ * it rather than to whatever the ramp happened to reach.
+ *
+ * Faces do not share vertices, so `computeVertexNormals` gives each its true
+ * normal and walls shade correctly under the sun.
+ *
+ * Cells with any invalid corner are skipped, for the same reason as the
+ * gradient path: walling missing data presents absence as structure.
+ *
+ * @param {object} options Options.
+ * @param {Float32Array} options.rawHeights True per-vertex heights, NaN where invalid.
+ * @param {Uint8Array} options.valid Per-vertex validity flags.
+ * @param {Uint8Array} options.vertexClass Per-vertex land-cover class id.
+ * @param {number} options.buildingClass Class id that is a building.
+ * @param {number} options.gridWidth Vertices per row.
+ * @param {number} options.gridHeight Vertices per column.
+ * @param {number} options.spacing World units between adjacent samples.
+ * @param {number} options.exaggeration Vertical scale applied to heights.
+ * @param {number} options.minRise Minimum roof-above-ground rise worth extruding.
+ * @param {number} options.skirtSearch How far outside a footprint to look for
+ *   ground, in cells.
+ * @returns {{positions: number[], uvs: number[], indices: number[],
+ *            roofIndices: number[], walledCells: Uint8Array,
+ *            cellCount: number}} Wall attributes. `roofIndices` are the flat
+ *   tops, kept separate because they carry the photo texture and belong in the
+ *   terrain draw group; only the vertical faces get the flat wall material.
+ */
+export function buildFootprintWalls(options) {
+  const {
+    rawHeights, valid, vertexClass, buildingClass,
+    gridWidth, gridHeight, spacing, exaggeration, minRise,
+    skirtSearch = 12, cols, rows, width, height,
+  } = options;
+
+  const cellsX = gridWidth - 1;
+  const cellsY = gridHeight - 1;
+  const walledCells = new Uint8Array(Math.max(cellsX * cellsY, 0));
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const roofIndices = [];
+  if (cellsX <= 0 || cellsY <= 0) {
+    return { positions, uvs, indices, roofIndices, walledCells, cellCount: 0 };
+  }
+
+  // Which cells lie inside a footprint, and what each cell's height range is.
+  const inside = new Uint8Array(cellsX * cellsY);
+  const cellMax = new Float32Array(cellsX * cellsY);
+  const cellMin = new Float32Array(cellsX * cellsY);
+  for (let r = 0; r < cellsY; r += 1) {
+    for (let c = 0; c < cellsX; c += 1) {
+      const a = r * gridWidth + c;
+      const corners = [a, a + 1, a + gridWidth, a + gridWidth + 1];
+      const ci = r * cellsX + c;
+      if (corners.some((i) => !valid[i])) {
+        cellMax[ci] = NaN;
+        cellMin[ci] = NaN;
+        continue;
+      }
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const i of corners) {
+        const h = rawHeights[i];
+        if (h < lo) lo = h;
+        if (h > hi) hi = h;
+      }
+      cellMax[ci] = hi;
+      cellMin[ci] = lo;
+      inside[ci] = corners.every((i) => vertexClass[i] === buildingClass) ? 1 : 0;
+    }
+  }
+
+  // Connected footprints, so roof height is a property of a building rather
+  // than of a cell. A flood fill over 4-neighbours; buildings are compact, so
+  // an explicit stack is cheaper than recursion and cannot blow it.
+  const region = new Int32Array(cellsX * cellsY).fill(-1);
+  const roofHeight = [];
+  const groundHeight = [];
+  const stack = [];
+  for (let seed = 0; seed < inside.length; seed += 1) {
+    if (!inside[seed] || region[seed] !== -1) continue;
+    const id = roofHeight.length;
+    const members = [];
+    stack.push(seed);
+    region[seed] = id;
+    while (stack.length) {
+      const ci = stack.pop();
+      members.push(ci);
+      const r = Math.floor(ci / cellsX);
+      const c = ci - r * cellsX;
+      const neighbours = [
+        r > 0 ? ci - cellsX : -1,
+        r < cellsY - 1 ? ci + cellsX : -1,
+        c > 0 ? ci - 1 : -1,
+        c < cellsX - 1 ? ci + 1 : -1,
+      ];
+      for (const n of neighbours) {
+        if (n >= 0 && inside[n] && region[n] === -1) {
+          region[n] = id;
+          stack.push(n);
+        }
+      }
+    }
+    // Roof: an upper quantile rather than the maximum, so one noisy depth
+    // sample cannot lift a whole roof. Ground: the lowest heights found just
+    // outside the footprint, which is what the wall has to reach down to.
+    const tops = members.map((ci) => cellMax[ci]).filter(Number.isFinite);
+    tops.sort((a, b) => a - b);
+    const roof = tops.length ? tops[Math.floor(tops.length * 0.75)] : NaN;
+    // Ground has to be looked for *past the ramp*. The mask's footprint edge is
+    // crisp but the heights are not: a depth model's building edge falls over
+    // several pixels, so the cell immediately outside the footprint is still
+    // most of the way up the building. Sampling only the adjacent ring put the
+    // wall's base at 10 m on a 12 m block. Walking outward until clear of the
+    // ramp is what makes the wall reach the actual ground.
+    const skirt = [];
+    for (const ci of members) {
+      const r = Math.floor(ci / cellsX);
+      const c = ci - r * cellsX;
+      for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        for (let step = 1; step <= skirtSearch; step += 1) {
+          const nr = r + dr * step;
+          const nc = c + dc * step;
+          if (nr < 0 || nc < 0 || nr >= cellsY || nc >= cellsX) break;
+          const n = nr * cellsX + nc;
+          if (inside[n]) break;             // still inside some building
+          if (Number.isFinite(cellMin[n])) skirt.push(cellMin[n]);
+        }
+      }
+    }
+    skirt.sort((a, b) => a - b);
+    // A low quantile rather than the minimum: one stray low sample must not
+    // drop every wall in the building through the floor.
+    const ground = skirt.length
+      ? skirt[Math.floor(skirt.length * 0.10)]
+      : (tops.length ? tops[0] : NaN);
+    roofHeight.push(roof);
+    groundHeight.push(ground);
+  }
+
+  const halfX = ((gridWidth - 1) * spacing) / 2;
+  const halfZ = ((gridHeight - 1) * spacing) / 2;
+  let cellCount = 0;
+
+  /**
+   * Emit one quad.
+   *
+   * @param {number[][]} corners3 Four corners, wound so the normal faces out.
+   * @param {number[][]|null} corners2 Matching UVs, or null for a wall face.
+   * @param {number[]} target Index array to append to.
+   */
+  const quad = (corners3, corners2, target) => {
+    const base = positions.length / 3;
+    corners3.forEach(([x, y, z], i) => {
+      positions.push(x, y, z);
+      const uv = corners2 ? corners2[i] : [0, 0];
+      uvs.push(uv[0], uv[1]);
+    });
+    target.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+
+  /**
+   * Texel-centre UV for a source cell corner, matching the terrain's own
+   * convention exactly -- the roof is photo-textured like everything else, and
+   * a different convention here would misalign it against its own surroundings.
+   *
+   * @param {number} srcRow Source row index.
+   * @param {number} srcCol Source column index.
+   * @returns {number[]} `[u, v]`.
+   */
+  const uvAt = (srcRow, srcCol) => [
+    (srcCol + 0.5) / width, 1 - (srcRow + 0.5) / height,
+  ];
+
+  for (let r = 0; r < cellsY; r += 1) {
+    for (let c = 0; c < cellsX; c += 1) {
+      const ci = r * cellsX + c;
+      if (!inside[ci]) continue;
+      const id = region[ci];
+      const roof = roofHeight[id];
+      const ground = groundHeight[id];
+      if (!Number.isFinite(roof) || !Number.isFinite(ground)) continue;
+      if (roof - ground < minRise) continue;
+
+      walledCells[ci] = 1;
+      cellCount += 1;
+
+      const x0 = c * spacing - halfX;
+      const x1 = (c + 1) * spacing - halfX;
+      const z0 = r * spacing - halfZ;
+      const z1 = (r + 1) * spacing - halfZ;
+      const yTop = roof * exaggeration;
+      const yBottom = ground * exaggeration;
+
+      // Flat roof across the whole footprint: this is the "hard flat top" a
+      // building has, and it is why the mask beats a gradient here. It keeps
+      // the aerial photo, so it goes to the terrain group with real UVs -- a
+      // roof rendered in the flat wall colour throws away the imagery that is
+      // the point of the texture.
+      const r0s = rows[r];
+      const r1s = rows[Math.min(r + 1, gridHeight - 1)];
+      const c0s = cols[c];
+      const c1s = cols[Math.min(c + 1, gridWidth - 1)];
+      quad(
+        [[x0, yTop, z0], [x0, yTop, z1], [x1, yTop, z1], [x1, yTop, z0]],
+        [uvAt(r0s, c0s), uvAt(r1s, c0s), uvAt(r1s, c1s), uvAt(r0s, c1s)],
+        roofIndices);
+
+      // Vertical faces only where the footprint actually ends.
+      const outside = (nr, nc) => (
+        nr < 0 || nc < 0 || nr >= cellsY || nc >= cellsX
+        || !inside[nr * cellsX + nc] || region[nr * cellsX + nc] !== id);
+      if (outside(r - 1, c)) {
+        quad([[x0, yTop, z0], [x1, yTop, z0], [x1, yBottom, z0], [x0, yBottom, z0]], null, indices);
+      }
+      if (outside(r + 1, c)) {
+        quad([[x1, yTop, z1], [x0, yTop, z1], [x0, yBottom, z1], [x1, yBottom, z1]], null, indices);
+      }
+      if (outside(r, c - 1)) {
+        quad([[x0, yTop, z1], [x0, yTop, z0], [x0, yBottom, z0], [x0, yBottom, z1]], null, indices);
+      }
+      if (outside(r, c + 1)) {
+        quad([[x1, yTop, z0], [x1, yTop, z1], [x1, yBottom, z1], [x1, yBottom, z0]], null, indices);
+      }
+    }
+  }
+
+  return { positions, uvs, indices, roofIndices, walledCells, cellCount };
+}
+
+/**
  * Build interleaved mesh attributes from a heightmap.
  *
  * Geometry convention: X is the raster's column axis, Z its row axis, Y is up.
@@ -482,8 +746,36 @@ export function buildTerrainGeometry(options) {
     fillInvalidByNearest(positions, valid, gridWidth, gridHeight, exaggeration);
   }
 
-  const wall = wallOptions.enabled
-    ? buildWallGeometry({
+  // Footprint extrusion needs the mask per mesh vertex, since the mesh may be
+  // coarser than the raster.
+  let vertexClass = null;
+  if (wallOptions.classMask) {
+    vertexClass = new Uint8Array(vertexCount);
+    for (let r = 0; r < gridHeight; r += 1) {
+      const srcRow = rows[r];
+      for (let c = 0; c < gridWidth; c += 1) {
+        vertexClass[r * gridWidth + c] = wallOptions.classMask[srcRow * width + cols[c]];
+      }
+    }
+  }
+
+  const useFootprint = wallOptions.mode !== "gradient" && vertexClass !== null;
+  let wall = null;
+  if (wallOptions.enabled && useFootprint) {
+    wall = buildFootprintWalls({
+      rawHeights, valid, vertexClass,
+      buildingClass: wallOptions.buildingClass,
+      gridWidth, gridHeight, spacing, exaggeration,
+      cols, rows, width, height,
+      minRise: wallOptions.minRise,
+      // Far enough out to clear a depth model's edge ramp, which is metres
+      // wide, expressed on the ground so it means the same at any resolution.
+      skirtSearch: spacing > 0
+        ? Math.max(2, Math.min(24, Math.round(wallOptions.skirtSpan / spacing)))
+        : 4,
+    });
+  } else if (wallOptions.enabled) {
+    wall = buildWallGeometry({
       rawHeights, valid, cols, rows, gridWidth, gridHeight, width,
       spacing, exaggeration,
       minRise: wallOptions.minRise,
@@ -495,8 +787,8 @@ export function buildTerrainGeometry(options) {
         ? Math.min(8, Math.round(wallOptions.edgeSpan / (2 * spacing)))
         : 0,
       gate: wallClassGate(wallOptions.classMask, wallOptions.wallClasses),
-    })
-    : null;
+    });
+  }
   const cellsX = gridWidth - 1;
 
   const indices = [];
@@ -525,21 +817,23 @@ export function buildTerrainGeometry(options) {
   }
 
   // Terrain triangles first, then walls, so the renderer can draw each with
-  // its own material by index range without reordering anything.
-  const terrainIndexCount = indices.length;
+  // its own material by index range without reordering anything. Footprint
+  // roofs are terrain, not wall: they carry the photo texture.
   let finalPositions = positions;
   let finalUvs = uvs;
   let finalIndices = indices;
+  let terrainIndexCount = indices.length;
   if (wall && wall.cellCount > 0) {
-    const extraVertices = wall.positions.length / 3;
     finalPositions = new Float32Array(positions.length + wall.positions.length);
     finalPositions.set(positions, 0);
     finalPositions.set(wall.positions, positions.length);
     finalUvs = new Float32Array(uvs.length + wall.uvs.length);
     finalUvs.set(uvs, 0);
     finalUvs.set(wall.uvs, uvs.length);
-    finalIndices = indices.concat(wall.indices.map((i) => i + vertexCount));
-    void extraVertices;
+    const roofs = (wall.roofIndices || []).map((i) => i + vertexCount);
+    const sides = wall.indices.map((i) => i + vertexCount);
+    finalIndices = indices.concat(roofs, sides);
+    terrainIndexCount = indices.length + roofs.length;
   }
 
   return {
@@ -555,7 +849,10 @@ export function buildTerrainGeometry(options) {
       gridVertexCount: vertexCount,
       triangleCount: finalIndices.length / 3,
       wallTriangleCount: (finalIndices.length - terrainIndexCount) / 3,
+      roofTriangleCount: wall && wall.roofIndices
+        ? wall.roofIndices.length / 3 : 0,
       walledCells: wall ? wall.cellCount : 0,
+      wallMode: wall ? (useFootprint ? "footprint" : "gradient") : "off",
       replacedTriangles,
       invalidVertices,
       droppedTriangles,
