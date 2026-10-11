@@ -63,7 +63,7 @@ broken. See §5.
 | 7 | Platform tab → drop `sample_data/PHL_0496.png` → **Reconstruct terrain** | The live path: upload → Depth Anything V2 → scene, ~2.5 s. |
 | 8 | Read the result panel | Relative, not metres — no reference heights were supplied, and the UI says so rather than inventing units. |
 | 9 | **Download relative surface (TIFF) ↓** | float32, opens in QGIS, labelled *relative (unitless) · no CRS*. A GeoTIFF input gives metres with the source CRS instead. |
-| 10 | Viewer tab → picker → **02 · Zermatt**, then **05 · Washington DC** | Zermatt: GLO-30-anchored, 25 km, 821 m relief, true 1.0× scale, 4 m ceiling shown. DC: no georeferencing, so no metres — shape real, values unitless, and the viewer refuses to call them metres. |
+| 10 | Viewer tab → picker → **02 · Zermatt**, then **05 · Washington DC** | Zermatt: GLO-30-anchored, 25 km, 821 m relief, opens at 1.5× with the "not true scale" note on screen — drag to 1.0× if asked, 4 m ceiling shown. DC: no georeferencing, so no metres — shape real, values unitless, and the viewer refuses to call them metres. |
 
 **Switch scenes with the picker inside the viewer, not by opening tabs.**
 
@@ -211,7 +211,51 @@ figure.
 
 ---
 
-## 2d · The pipeline view — *on request, not in the ten steps*
+## 2d · The sun control — lighting only, and it says so
+
+**Lighting is cosmetic.** Moving the sun changes nothing measured: not a
+height, not a slope, not the expected-error overlay, not the downloadable
+DSM. The panel says so beside the control, and shadow direction is not
+evidence about the surface it falls on.
+
+**The control differs by scene, because what can honestly be offered differs.**
+
+| Scene | What you get | Why |
+|-------|--------------|-----|
+| 02 Zermatt, 03 Madrid | **Date** picker and a **time-of-day** slider in local solar time | The scene records coordinates, so a real sun can be computed for a real date |
+| 01, 04 New York, 05 Washington DC | **Azimuth** and **elevation** sliders, labelled illustrative | No coordinates, so no date and no clock exist to show — and none is invented |
+
+**Local solar time, not a timezone.** Noon is when the sun crosses that
+scene's own meridian. A civil timezone would be a guess about jurisdictions
+and daylight saving that the scene file does not record; longitude is in the
+scene, so local solar time is derived rather than assumed.
+
+**The slider spans that place and date's daylight only.** On Zermatt, 21 June
+runs 04:20–19:44 and 21 December runs 07:50–16:06; change the date and the
+time clamps into the new day rather than putting the sun under the horizon.
+Polar day and polar night are handled and named, though no scene on hand is
+far enough north to show it.
+
+**What to say:** *"This is the real sun over those coordinates at that date and
+time. It makes the terrain readable — raking light is what shows relief — and
+it makes the surface no more accurate than it was."*
+
+**Reset** returns to the sun the scene opens with. Untouched, every scene
+renders the frame it has always rendered: checked by hashing the rendered
+canvas against a build from before the control existed, identical on all five.
+
+**In a recording:** the burned-in caption describes the sun exactly as the
+panel does, so a clip of an unreferenced scene carries azimuth and elevation
+and **no time or date**, and a clip of Zermatt carries its date and local
+solar time.
+
+**One honest limit worth volunteering:** at a very low sun a scene goes dark,
+because that is what a low sun does. The exposure slider above is the remedy;
+it is not an error state.
+
+---
+
+## 2e · The pipeline view — *on request, not in the ten steps*
 
 **This is deliberately off the click path.** It is what you open when a judge
 asks *how* the surface was arrived at, or when you want to show the two stages
@@ -375,7 +419,7 @@ Vertical scale is always on screen, and anything but 1.0× carries a
 | Scene | Opens | Relief | Why |
 |-------|-------|--------|-----|
 | 01 New York — best case | 1.0× | 18 m / 338 m | Reads at true scale. |
-| 02 Zermatt | 1.0× | 821 m / 25 km | True scale is the best view. |
+| 02 Zermatt | **1.5×** | 821 m / 25 km | 821 m of relief across 25 km is subtle at true scale; the note says it is not true scale. |
 | 03 Madrid | **8.0×** | 61 m / 25 km | A flat slab at true scale. |
 | 04 New York — validated | **2.5×** | 7 m / 338 m | |
 | 05 Washington DC | 1.0× | unitless | No setting is "true scale", and the panel says so. |

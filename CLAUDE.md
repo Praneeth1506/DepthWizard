@@ -121,6 +121,26 @@ grid, relative or absolute.
       Esc or Stop restores the previous camera exactly; a scene switch cancels
       cleanly; a cancelled recording saves nothing. No network dependency.
       Run sheet: `docs/DEMO_RUNSHEET.md` §2a–2b.
+- [x] Stage 3 sun-position control (2026-10-11) — scrub the sun and watch the
+      lighting and shadows move. A scene that records coordinates gets a date
+      picker and a time-of-day slider in **local solar time** derived from its
+      longitude (never an invented timezone), clamped to that place and date's
+      daylight so the sun cannot go below the horizon; a scene with none gets
+      azimuth and elevation sliders labelled **illustrative, with no date and
+      no clock anywhere**, including in a recorded caption. Solar geometry is
+      a pure module (`js/sunpath.js`, no Three.js or DOM) held to **astral's
+      own answers** by test: same place and instant, azimuth within 0.05° and
+      elevation within 0.2° for every georeferenced scene on disk. Polar day
+      and polar night are named, not special-cased, though no scene on hand
+      reaches them. Shadow bias scales as 1/sin(elevation) **below 20°** —
+      below every scene's own default sun — so an untouched scene renders
+      pixel for pixel as it did before the control existed, verified by
+      hashing the canvas against a pre-feature build served from a separate
+      worktree. Fog eases toward each horizon sample rather than snapping.
+      Measured: 61 fps while dragging, median per-frame luminance change 0.18
+      of 255 at midday, zero direction reversals across a whole day. Lighting
+      is cosmetic and says so: it changes no height, slope, overlay or export,
+      and a flythrough holds it still. Run sheet: `docs/DEMO_RUNSHEET.md` §2d.
 - [x] Stage 3 expected-error overlay + measurement context (2026-10-10,
       re-measured 2026-10-11) — **Show expected error** tints the terrain by
       each land-cover class's measured typical error (RMSE), with a legend in
