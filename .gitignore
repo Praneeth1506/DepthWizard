@@ -38,3 +38,13 @@ src/stage3_render/scenes/*/dsm.tif
 # from the same inputs. The scene.json metadata is small but meaningless
 # without its payload, so the whole tree is ignored.
 demo_data/
+
+# Trained weights. The segmentation head is 11 MB of float32 and is rebuilt by
+# its own training run; the repository keeps its card, its training history and
+# the code, which is what a reader needs. Binary blobs in git are forever: every
+# retrain adds another copy to history and no clone can ever drop them. See
+# models/segmentation/README.md for how to obtain or rebuild it.
+models/**/*.pt
+models/**/*.pth
+models/**/*.onnx
+models/**/*.safetensors
