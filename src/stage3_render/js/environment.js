@@ -50,6 +50,16 @@ const SHADOW_MAP_SIZE = 2048;
  */
 const MAX_GRAZING_BIAS = 6;
 
+/**
+ * Elevation below which the shadow bias starts compensating for the grazing
+ * angle, in degrees.
+ *
+ * Deliberately below every scene's default sun -- the lowest is 22 degrees --
+ * so that opening a scene and never touching the sun control renders exactly
+ * the frame it rendered before the control existed.
+ */
+const GRAZING_FROM_DEG = 20;
+
 /** How fast the fog colour closes on a new horizon sample, per second. */
 const FOG_BLEND_PER_SECOND = 6;
 
@@ -419,16 +429,18 @@ export class Environment {
     // fixed bias either lets acne through on a large scene or detaches shadows
     // from their casters on a small one.
     //
-    // Scaled by the sun's elevation as well. One shadow texel spans
-    // 1/sin(elevation) of depth across a flat surface, so the depth error that
-    // causes acne grows without bound as the sun approaches the horizon: at
-    // the old fixed multiple a 5-degree sun striped the whole apron. The
-    // factor is capped so that a low sun does not detach shadows from the
-    // buildings casting them, which is the failure in the other direction.
+    // Scaled by the sun's elevation below GRAZING_FROM_DEG. One shadow texel
+    // spans 1/sin(elevation) of depth across a flat surface, so the depth
+    // error that causes acne grows without bound as the sun nears the
+    // horizon. The factor is capped so that a low sun does not detach shadows
+    // from the buildings casting them, which is the failure in the other
+    // direction, and it is exactly 1 at and above GRAZING_FROM_DEG so that
+    // every scene's own default sun renders as it did before this existed.
     const texelWorld = (2 * radius) / SHADOW_MAP_SIZE;
-    const grazing = Math.min(
-      MAX_GRAZING_BIAS,
-      1 / Math.max(Math.sin(THREE.MathUtils.degToRad(this.angle.elevationDeg)), 0.02));
+    const sinElevation = Math.max(
+      Math.sin(THREE.MathUtils.degToRad(this.angle.elevationDeg)), 0.02);
+    const grazing = Math.min(MAX_GRAZING_BIAS,
+      Math.max(1, Math.sin(GRAZING_FROM_DEG * (Math.PI / 180)) / sinElevation));
     this.sun.shadow.normalBias = texelWorld * 1.5 * grazing;
     this.sun.shadow.bias = -0.00005;
     this.sun.shadow.needsUpdate = true;
