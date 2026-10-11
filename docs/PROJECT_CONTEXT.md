@@ -982,6 +982,51 @@ stands on better footing than the metric it was originally selected with.**
 scenes in &sect;4.6 and &sect;4.7.1 should be read as *upper bounds* that include
 a trend component, not as measures of recovered terrain shape.
 
+### 4.10 Footprint extrusion replaces gradient wall detection [VERIFIED 2026-09-28]
+
+&sect;4.9 established that Stage 1 produces no sharp edges: on scene 01 the
+largest height change between two adjacent pixels **anywhere in the raster is
+4.3 m** against buildings 12 m tall, and edges ramp over a band 4 px wide at the
+median. Gradient-based wall detection was therefore always going to be partial,
+and measured so &mdash; scattered fragments along the steepest part of each edge,
+with the surrounding ramp interpenetrating and speckling through.
+
+**Footprint extrusion sidesteps it rather than fighting it: shape comes from the
+land-cover mask, height from the depth data.** Building-class regions define
+footprints, walls rise at footprint boundaries rather than at discontinuities,
+and roof height is an upper quantile over the *connected footprint* so a noisy
+depth map cannot make a lumpy roof.
+
+One detail that had to be measured rather than assumed: **ground must be sought
+past the ramp**. Sampling the cells immediately outside a footprint put a 12 m
+block's wall base at 10 m, because those cells are still most of the way up the
+building's blurred edge. The search now walks outward a distance set in metres
+(`skirtSpan`, default 6 m) and takes a low quantile.
+
+**Roofs keep the photo texture.** They are emitted into the terrain draw group
+with real texel-centre UVs; only the vertical faces get the flat wall material,
+since a nadir photo contains no facades. A roof drawn in wall colour throws away
+the imagery that is the point of the texture.
+
+Measured on scene 01, same camera:
+
+| Mode | walled cells | wall triangles | result |
+|---|---|---|---|
+| off | 0 | 0 | building edges smear |
+| gradient | 4,388 | 14,884 | partial blocks, still smeared |
+| **footprint** | **95,226** | **4,460** | one clean flat-topped building |
+
+The cell counts are not comparable as like for like: gradient counts *edge*
+cells, footprint counts every cell *inside* a footprint, which is why its wall
+triangle count is an order of magnitude lower while covering far more ground.
+Only the outline gets vertical faces. For reference, &sect;4.9's mask experiment
+measured 361,278 gradient-walled cells unmasked against 31,313 masked, and
+footprint extrusion on the same scene class lands at 95,226 cells for 4,460 wall
+triangles &mdash; far more building covered, far less geometry spent.
+
+The gradient path is kept behind the "Building edges" control for comparison and
+remains the only option where no mask exists.
+
 **Recommended build order for Stage 2 (revised 2026-09-23 after the Tier A verification):** implement Tier C first (nothing to train, gets the whole pipeline demoable day one). Tier A is now a **fine-tuning** job rather than a from-scratch training job, since loadable checkpoints exist &mdash; which materially raises its priority relative to Tier B, because 5.37M parameters warm-started from a trained model is a much smaller commitment than the original plan assumed. Tier B (IM2ELEVATION) remains a useful independent baseline but is no longer the only near-term model-based option. Keep Tier C wired in as an always-available fallback. Before any Tier A fine-tuning, resolve the relative-depth scaling convention (see &sect;4 Tier A, [UNVERIFIED]).
 
 **Noted but not directly usable (no public code found):** *Depth2Elevation: Scale Modulation With Depth Anything Model for Single-View Remote Sensing Image Height Estimation*, Hong, Wu, Xu, Zhao. IEEE TGRS 2025. Conceptually the closest published method to this project's exact approach (also modulates Depth Anything directly for elevation), useful reading for architecture ideas, but no public repository was found during research, so do not plan around reusing its code or weights.
@@ -1238,6 +1283,87 @@ GAMUS is CC-BY-4.0 and already in use, its six classes map onto the renderer's
 needs with no cross-dataset guesswork, it is domain-matched to the evaluation
 imagery, and &mdash; the deciding point &mdash; a trained model works on
 arbitrary uploaded imagery, which ground-truth labels never can.
+
+---
+
+### 5.4 A segmentation head trained on GAMUS, and the resolution wall it hits [VERIFIED 2026-09-28]
+
+Built because &sect;5.3 found nothing usable to download. The deciding argument
+was not licensing but capability: **ground-truth labels only work on tiles we
+already hold, and a trained model works on arbitrary uploaded imagery**, which
+is what an ISRO evaluation actually is.
+
+**Architecture, deliberately small.** A three-layer conv head over a **frozen**
+Depth Anything V2 **Small** encoder. Nothing new is downloaded, the offline demo
+path is untouched, and DAv2's pretraining has already adapted DINOv2 to overhead
+imagery. Small rather than Large on purpose: Small is Apache-2.0 where Base and
+Large are CC-BY-NC-4.0, and reintroducing a non-commercial dependency for a few
+points of accuracy would have undone the whole point of &sect;5.3. Features are
+cached once per tile, so training is minutes rather than hours.
+
+**Data:** 139 train / 38 val tiles drawn from the frozen splits in
+`configs/eval_splits.json`, honouring their recorded exclusions, stratified by
+city. GAMUS labels are 1-indexed with 0 = unlabeled; class 0 is excluded from
+the loss. 20 epochs, about 3 minutes on an M4.
+
+**In-domain accuracy, held-out val:**
+
+| Class | IoU | What the renderer does |
+|---|---|---|
+| **building** | **0.77** | extrude walls at the footprint |
+| **tree** | **0.66** | no walls, keep rounded |
+| road | 0.62 | flat |
+| low-vegetation | 0.58 | flat |
+| **water** | **0.48** | flat |
+| ground | 0.45 | flat |
+
+Overall accuracy 0.765, mIoU 0.592. **The three classes that drive rendering are
+the three best**, which is the bar that was aimed at. Ground and low-vegetation
+are weakest and it does not matter: both mean "flatten", so confusing them
+changes nothing that is drawn.
+
+#### The resolution wall, which is the important finding
+
+Run on a real 10 m/px Sentinel-2 scene of Madrid, **the model collapses**: it
+labels the dense urban core as tree, scatters building blobs over open
+countryside, and misses the motorway network entirely (road 2.0%, tree 60.5%).
+
+Degrading a labelled GAMUS tile to simulate coarser sensors locates the break
+precisely:
+
+| Ground sample distance | pixel agreement | **building IoU** | tree IoU |
+|---|---|---|---|
+| 0.33 m (native) | 0.664 | **0.593** | 0.686 |
+| 0.66 m | 0.666 | **0.597** | 0.689 |
+| 1.32 m | 0.661 | **0.587** | 0.688 |
+| 2.64 m | 0.654 | **0.538** | 0.682 |
+| 5.28 m | 0.588 | **0.381** | 0.632 |
+| 9.90 m | 0.437 | **0.023** | 0.506 |
+
+**Building detection is flat to about 2.6 m/px and dead by 10 m**, where a
+building spans one to three pixels. This is not a tuning problem; the features
+are not in the image. Tree survives better because canopy texture persists at
+coarse scales while building geometry does not.
+
+**So the renderer refuses to segment above 2.5 m/px** and says why on screen
+(`webapp.segmentation.MAX_PIXEL_SIZE_M`). It is worth more for a system to state
+its own operating envelope than to return confident nonsense. This splits the
+prepared scenes: 01, 04 and 05 (GAMUS, 0.33 m) get masks; 02 Zermatt, 03 Madrid
+and the Thar/Pune/Mumbai test scenes (10 m) do not, and render exactly as they
+did before.
+
+**For the submission:** whether this helps on ISRO's own imagery depends
+entirely on their ground sample distance. Cartosat-2 (~0.65 m) or WorldView sits
+comfortably inside the working range. Sentinel-2-class imagery does not.
+
+#### Known limitation, recorded and not chased
+
+The head predicts on a 37&times;37 grid upsampled to full resolution: about 9 m
+of ground per prediction cell at 0.33 m/px. **Individual suburban houses are
+smaller than one prediction cell and merge into blocks.** City blocks come out
+right; individual houses do not. Finer inference windows would fix it at
+proportional cost, and were left alone deliberately &mdash; the renderer needs to
+know *where a building is*, not its exact outline.
 
 ---
 
