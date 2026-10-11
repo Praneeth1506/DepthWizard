@@ -19,9 +19,9 @@ import {
   sceneSunContext, solarPosition, solarTimeToUTC, sunLabel,
 } from './sunpath.js';
 import {
-  DIMMED_ALPHA, HIGHLIGHT_ALPHA, SLOPE_RAMP, SMOOTHING_M, describeAspect,
-  slopeAt, slopeAvailability, slopeCaveat, slopeField, slopeLegend,
-  smoothHeights,
+  DIMMED_ALPHA, HIGHLIGHT_ALPHA, SLOPE_RAMP, SMOOTHING_M, correlationNote,
+  describeAspect, slopeAt, slopeAvailability, slopeCaveat, slopeField,
+  slopeLegend, smoothHeights,
 } from './slope.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
@@ -826,6 +826,8 @@ function overlayLines() {
       + `of ground${state.slopeThreshold > 0
         ? `, highlighting slopes steeper than ${state.slopeThreshold}°` : ''}.`);
     lines.push(slopeCaveat());
+    const recorded = correlationNote(state.data.meta);
+    if (recorded) lines.push(recorded);
   }
   if (state.errorOn && state.errorDisplay) {
     // A clip recorded with the tint on carries a colour the viewer must be
@@ -1311,9 +1313,11 @@ function renderSlopeLegend() {
         <span class="err-swatch" style="background:${swatch}"></span>
         <span>${row.label}</span></div>`;
   }).join('');
+  const recorded = correlationNote(state.data ? state.data.meta : null);
   host.hidden = false;
   host.innerHTML = '<div class="err-title">Slope of the surface</div>'
-    + rows + `<div class="idx err-caveat">${slopeCaveat()}</div>`;
+    + rows + `<div class="idx err-caveat">${slopeCaveat()}</div>`
+    + (recorded ? `<div class="idx err-caveat">${recorded}</div>` : '');
 }
 
 /**

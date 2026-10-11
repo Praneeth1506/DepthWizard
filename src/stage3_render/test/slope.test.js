@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 
 import { MEASURE_OK, localGradient } from '../js/measure.js';
 import {
-  GRADIENT_HALF_SPAN_M, SLOPE_CLASSES, SMOOTHING_M, cellSizes, describeAspect,
+  GRADIENT_HALF_SPAN_M, SLOPE_CLASSES, SMOOTHING_M, cellSizes, correlationNote,
+  describeAspect,
   hasCompassNorth, slopeAt, slopeAvailability, slopeCaveat, slopeClass,
   slopeField, slopeLegend, smoothHeights, stencilFor,
 } from '../js/slope.js';
@@ -329,4 +330,40 @@ test('the module names no dataset, city or sensor', () => {
   ['GAMUS', 'NYC', 'PHL', 'LiDAR', 'Sentinel', 'Zermatt', 'Madrid']
     .forEach((token) => assert.ok(!code.includes(token), `${token} is hardcoded`));
   assert.ok(SMOOTHING_M > 0);
+});
+
+test('a scene shows its recorded correlation, and only if it recorded one', () => {
+  const withNumber = correlationNote({
+    accuracy_context: { height_correlation: { value: 0.24 } } });
+  assert.match(withNumber, /Recorded agreement between reconstructed and reference heights/);
+  assert.match(withNumber, /0\.24 \(1\.0 would be perfect\)/);
+  assert.match(withNumber, /relief, and therefore slope, is likely understated/);
+  // No verdict, no threshold: the number is shown and the reader judges.
+  assert.doesNotMatch(withNumber, /poor|bad|unreliable|fails|too low/i);
+
+  assert.equal(correlationNote({ accuracy_context: { rmse: 4 } }), null);
+  assert.equal(correlationNote({}), null);
+  assert.equal(correlationNote(null), null);
+});
+
+test('sweep: the correlation sentence appears exactly where a figure is recorded', () => {
+  const scenes = scenesOnDisk();
+  let withCorrelation = 0;
+  let without = 0;
+  scenes.forEach(({ dir, meta }) => {
+    const recorded = ((meta.accuracy_context || {}).height_correlation || {}).value;
+    const note = correlationNote(meta);
+    if (Number.isFinite(recorded)) {
+      withCorrelation += 1;
+      assert.ok(note, `${dir}: records ${recorded} but shows no sentence`);
+      // The figure printed is the figure recorded, not a rounding of it.
+      assert.ok(note.includes(String(recorded)),
+        `${dir}: printed something other than ${recorded} -- "${note}"`);
+    } else {
+      without += 1;
+      assert.equal(note, null, `${dir}: invented a correlation sentence`);
+    }
+  });
+  assert.ok(withCorrelation > 0 && without > 0,
+    `sweep saw ${withCorrelation} with a correlation and ${without} without`);
 });

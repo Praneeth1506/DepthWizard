@@ -363,6 +363,32 @@ export function slopeCaveat() {
 }
 
 /**
+ * What a scene's own recorded agreement with its reference says about slope.
+ *
+ * A scene that records how well its heights correlate with the reference
+ * they were anchored on has already told us something the generic caveat
+ * cannot: a weak correlation means the reconstruction is smoother than the
+ * ground, and a smoother surface has gentler slopes. Zermatt is the case
+ * that forced this -- it records 0.24 and its slope map reads gentle on
+ * terrain that is anything but.
+ *
+ * No threshold, no verdict: the number is shown and what a low one implies
+ * is stated, and the reader decides what counts as low.
+ *
+ * @param {object|null} meta Scene metadata.
+ * @returns {string|null} The sentence, or null when the scene records no
+ *   correlation.
+ */
+export function correlationNote(meta) {
+  const recorded = ((meta && meta.accuracy_context) || {}).height_correlation;
+  const value = recorded && recorded.value;
+  if (!Number.isFinite(value)) return null;
+  return 'Recorded agreement between reconstructed and reference heights for '
+    + `this scene: ${value} (1.0 would be perfect). Low values mean relief, `
+    + 'and therefore slope, is likely understated.';
+}
+
+/**
  * Legend rows for the current threshold.
  *
  * @param {number} threshold Highlight slopes at or above this angle.
