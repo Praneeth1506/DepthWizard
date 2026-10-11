@@ -333,6 +333,57 @@ first judge who clicks it.
 
 ---
 
+## 2f · The slope map — and what it is not
+
+**Show slope**, below the expected-error control, tints the terrain by how
+steep the reconstructed surface is, in five classes from 0–5° to above 45°,
+with a legend in degrees. **Highlight slopes steeper than X** dims everything
+gentler than the slider's angle; at 30° on scene 01 the apron returns to its
+photograph and only building and aircraft edges stay coloured, which is the
+most useful view of it.
+
+**Say the caveat before anyone asks for a number.** It is on screen beside the
+legend and burned into any recording:
+
+> Slope comes from estimated heights whose own error is several metres and is
+> not spread evenly over a scene, and **it has not been checked against a
+> surveyed slope**. Treat it as a reading of the surface this pipeline
+> produced, not as a measurement of the ground.
+
+**Slope accuracy is unmeasured.** There is no validated slope figure anywhere
+in this project, and nothing on screen offers one. If asked how accurate it
+is, the answer is that we have not measured it, and the reason is that the
+GAMUS reference is an nDSM we score heights against, not a slope product.
+
+| Scene | What the control does |
+|-------|-----------------------|
+| 01, 04 New York, 02 Zermatt, 03 Madrid | available — metric heights and a known cell size |
+| 05 Washington DC | refused in words: relative depth has no angle, because only the horizontal leg is in metres |
+
+**Measure a height while it is on** and the panel adds the slope and the
+percent grade at that point, and which way it faces: a **compass direction**
+on a scene with a north-up CRS (Zermatt reads "faces north-west (297°)"), and
+a direction **against the picture** on one without ("toward image top-left"),
+never a bearing the scene cannot support.
+
+**Two things worth volunteering about the numbers:**
+
+- Slope is computed over **3 m of ground**, not over a pixel: a depth model's
+  edges ramp over about 1.3 m, so a per-pixel slope would be mostly noise. The
+  scale is in metres so a 0.33 m/px tile and a 10 m/px scene are treated the
+  same way.
+- **Zermatt reads gentle** — nothing above 30°, three quarters of it under 5° —
+  on a mountain whose real slopes are far steeper. That is not a bug in the
+  slope map; it is Stage 1's surface being much smoother than the mountain,
+  the same thing §4.9 reports as a correlation of 0.24. The slope map is an
+  honest picture of what the pipeline produced.
+
+**The slope map and the expected-error overlay are mutually exclusive** —
+turning one on turns the other off. With both off the scene is pixel for pixel
+what it was.
+
+---
+
 ## 3 · Timings (so you know what "stuck" looks like)
 
 Four cold runs, this machine, real GPU. Spread between runs was under 100 ms

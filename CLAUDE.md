@@ -121,6 +121,27 @@ grid, relative or absolute.
       Esc or Stop restores the previous camera exactly; a scene switch cancels
       cleanly; a cancelled recording saves nothing. No network dependency.
       Run sheet: `docs/DEMO_RUNSHEET.md` §2a–2b.
+- [x] Stage 3 slope map + aspect on measurement (2026-10-11) — **Show slope**
+      tints the terrain by slope class (0–5, 5–15, 15–30, 30–45, above 45°) on
+      a warm sequential ramp, with a threshold slider that dims everything
+      gentler than the chosen angle; measuring a point also prints slope,
+      percent grade and aspect. Pure module (`js/slope.js`, 18 tests) that
+      **reuses measure.js's own `localGradient`**, so the colour painted on a
+      pixel and the angle printed for it are the same computation — asserted
+      by test. Smoothing (3 m) and the gradient half-span (3 m) are expressed
+      **in metres on the ground**, not pixels, so resolution does not change
+      the answer; the smoothing works on a copy and never on the stored
+      heights, and slope is computed from the grid, never from exaggerated or
+      extruded geometry. Refusals are first-class: a relative scene has no
+      angle, a scene with no ground sample distance has no horizontal leg, and
+      a rectangular cell is refused rather than painted wrong along one axis.
+      Aspect is a **compass direction only where the scene records a north-up
+      CRS**, otherwise named against the picture. **Slope accuracy is
+      unmeasured** — there is no validated slope figure in this project, the
+      panel says so, and the sentence is burned into any recording. The
+      overlay is off by default, mutually exclusive with the expected-error
+      overlay, and with both off all five curated scenes hash byte for byte to
+      the pre-feature baseline. Run sheet: `docs/DEMO_RUNSHEET.md` §2f.
 - [x] Stage 3 sun-position control (2026-10-11) — scrub the sun and watch the
       lighting and shadows move. A scene that records coordinates gets a date
       picker and a time-of-day slider in **local solar time** derived from its
