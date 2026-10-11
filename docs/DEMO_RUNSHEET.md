@@ -171,8 +171,8 @@ rather than disappearing:
 | 02 Zermatt, 03 Madrid | no land-cover mask: 10 m/px is below the segmentation model's 2.5 m/px working resolution |
 | 05 Washington DC | relative depth, so there is no metric error to show |
 
-**What to say:** *"Trees are the worst class by a wide margin — 5.89 m typical
-error against 2.58 m on buildings — and the canopy reads low by 3.5 m on
+**What to say:** *"Trees are the worst class by a wide margin — 8.46 m typical
+error against 3.11 m on buildings — and the canopy reads low by 3.8 m on
 average, because a depth model sees the top of a tree and the LiDAR reference
 measured through it. The tint is that number, per class, on the real surface."*
 
@@ -180,24 +180,29 @@ measured through it. The tint is that number, per class, on the real surface."*
 
 - They are **typical error (RMSE) per land-cover class**, measured by
   `tools/measure_class_error.py` running Stage 1 → Tier C → the validation
-  harness on the GAMUS tiles in `sample_data` (two per city). They are **not a
-  per-pixel confidence and not a confidence interval**, and nothing in the UI
-  prints a "±".
-- They were measured on **DC, NYC and PHL at 0.33 m/px**. On any other region
-  the panel says the figures are borrowed and unvalidated there.
+  harness over **1,075 of the 1,076 tiles in the frozen val split** — the same
+  split, masking rule and 100,000-pixel coverage floor as PROJECT_CONTEXT §4.3,
+  which it agrees with to within 1.63 m on every class.
+  They are **not a per-pixel confidence and not a confidence interval**, and
+  nothing in the UI prints a "±".
+- They were measured on **DC, NYC, PHL at 0.33 m/px**. On any other region the
+  panel says the figures are borrowed and unvalidated there.
 
 **A class with too little validated coverage is left untinted** and reads "not
-enough validation data" — on scene 01 that is ground and water, which is why
-most of the apron keeps its photograph.
+enough validation data" — on this split no class fell below it, so every class
+carries a figure.
 
 **Measure a height while it is on** and the panel adds the land cover at that
 point, that class's typical error and its signed bias. The height itself is
 unchanged: this is context for the number, not a correction to it.
 
-**Regenerating the figures** (needs the checkpoint and the GAMUS tiles, ~1 min):
+**Regenerating the figures** (needs the checkpoint; downloads the split from
+the public GAMUS dataset in batches and deletes each batch, so it needs
+bandwidth but not 10 GB of free disk; about 45 minutes):
 
 ```bash
-HF_HUB_OFFLINE=1 ./.venv/bin/python tools/measure_class_error.py
+HF_HUB_OFFLINE=1 ./.venv/bin/python tools/measure_class_error.py \
+    --fetch-split val
 ```
 
 It rewrites `src/stage3_render/data/class_error.json`, which is the only copy
