@@ -1443,6 +1443,15 @@ function slopeContext(cell) {
 const RECORDING = { width: 1920, height: 1080, fps: 30, seconds: 36 };
 
 /**
+ * Milliseconds to let the encoder drain before stopping it.
+ *
+ * Six frame intervals. The capture acknowledgement proves a frame left the
+ * track, not that the encoder has taken it, and stopping immediately after
+ * the last one cost that frame on roughly one run in three.
+ */
+const ENCODER_DRAIN_MS = 200;
+
+/**
  * Record the flythrough to a WebM file.
  *
  * **Frame-stepped, not real-time.** The flight is advanced by exactly
@@ -1505,6 +1514,29 @@ async function recordFlight() {
   // the result independent of how fast this machine renders.
   const stream = frame.captureStream(0);
   const track = stream.getVideoTracks()[0];
+
+  // **Acknowledgement, not a deadline.** A requested frame is captured on the
+  // compositor's schedule, and asking for the next one before the last has
+  // been delivered lets the two coalesce -- which is how a 2500 px scene
+  // produced 941, 1065 and 1019 frames on three runs that each asked for
+  // 1081. A clone of the capture track read through MediaStreamTrackProcessor
+  // yields exactly one frame per requestFrame(), so awaiting that read is a
+  // signal that the frame really left the pipeline. The clone is a second
+  // sink on the same source, so reading it does not take frames away from the
+  // recorder.
+  let ackReader = null;
+  let ackTrack = null;
+  if (typeof window.MediaStreamTrackProcessor === 'function') {
+    try {
+      ackTrack = track.clone();
+      ackReader = new window.MediaStreamTrackProcessor({ track: ackTrack })
+        .readable.getReader();
+    } catch (error) {
+      console.warn('No per-frame capture acknowledgement; pacing by frame '
+        + 'callbacks instead, which can drop a frame under load.', error);
+      ackReader = null;
+    }
+  }
   const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
     .find((m) => window.MediaRecorder.isTypeSupported(m)) || 'video/webm';
   const chunks = [];
@@ -1514,11 +1546,15 @@ async function recordFlight() {
   recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   state.recorder = recorder;
   updateFlightNote();
+  // No timeslice: asking for periodic chunks produced a WebM with no
+  // duration in its header (ffprobe reports N/A, and a player gets no
+  // scrubber length), and the frame counts were already exact without it.
   recorder.start();
 
   const total = Math.round(fps * seconds);
   const started = performance.now();
   let complete = false;
+  let acknowledged = 0;
   try {
     for (let n = 0; n <= total; n += 1) {
       if (!state.flight || !state.recorder) break;      // Stop or Esc
@@ -1531,28 +1567,55 @@ async function recordFlight() {
       drawOverlay(ctx, width, height, caption);
       drawLegend(ctx, width, height, legend, legendTitle);
       if (typeof track.requestFrame === 'function') track.requestFrame();
-      // Paced to a deadline, not to whatever the last frame cost. A captured
-      // frame is stamped with the wall-clock time it was requested, so the
-      // loop has to sit on 1/fps to make the clip play at the intended speed.
-      // What frame-stepping buys is that no frame is ever dropped or
-      // duplicated: a slow machine stretches the clip slightly instead of
-      // stuttering, and every pose on the path appears exactly once.
-      const due = started + ((n + 1) * 1000) / fps;
+
+      // Wait for this frame to be captured before rendering the next. There
+      // is no deadline that can overtake it: when a render misses its slot
+      // the recording takes longer in wall clock, and the frame still goes
+      // in. Dropping was the old behaviour and it is the one thing a
+      // frame-stepped recorder must not do.
       // eslint-disable-next-line no-await-in-loop
-      await new Promise((resolve) => {
-        setTimeout(resolve, Math.max(0, due - performance.now()));
-      });
+      if (await awaitCapture(ackReader)) acknowledged += 1;
+
+      // Then, and only then, hold the remaining time of this frame's slot so
+      // a fast machine does not compress 36 s of path into 20 s of video:
+      // MediaRecorder stamps each frame with the clock, so spacing is what
+      // sets playback speed. This can only ever add delay.
+      const due = started + ((n + 1) * 1000) / fps;
+      const remaining = due - performance.now();
+      if (remaining > 0) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => { setTimeout(resolve, remaining); });
+      }
     }
     complete = state.flight !== null && state.recorder !== null;
   } finally {
     const elapsed = (performance.now() - started) / 1000;
+    // Let the encoder drain before stopping it. The acknowledgement above
+    // says the capture track delivered the frame; the encoder may still be
+    // holding it, and stop() flushes only what has reached it. Without this
+    // the last frame went missing on about one run in three.
+    if (complete) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => { setTimeout(resolve, ENCODER_DRAIN_MS); });
+    }
     const finished = await new Promise((resolve) => {
       recorder.onstop = () => resolve(chunks.length
         ? new Blob(chunks, { type: mime }) : null);
       if (recorder.state !== 'inactive') recorder.stop();
       else resolve(chunks.length ? new Blob(chunks, { type: mime }) : null);
     });
+    state.lastRecording = {
+      requested: total + 1, acknowledged, seconds: (performance.now() - started) / 1000,
+    };
     track.stop();
+    if (ackReader) {
+      try {
+        await ackReader.cancel();
+      } catch (error) {
+        console.warn('Capture acknowledgement reader did not close cleanly.', error);
+      }
+    }
+    if (ackTrack) ackTrack.stop();
     state.recorder = null;
     stopFlight();
     state.renderer.setPixelRatio(previous.ratio);
@@ -1561,12 +1624,43 @@ async function recordFlight() {
     state.camera.updateProjectionMatrix();
     // A cancelled recording is discarded rather than saved short: a surprise
     // five-second download is less useful than a clear "nothing was saved".
-    if (complete && finished) offerDownload(finished, elapsed);
+    // If the loop could not hold its frame budget, the renderer was the
+    // bottleneck and MediaRecorder may have dropped frames on its way into
+    // the encoder -- the one stage with no signal to wait on. Say so rather
+    // than hand over a clip that is quietly short.
+    const overrun = elapsed / seconds;
+    if (complete && finished) offerDownload(finished, elapsed, overrun);
     else {
       updateFlightNote();
       el('fly-note').textContent = 'Recording cancelled. No file was saved.';
     }
   }
+}
+
+/**
+ * Wait until the frame just requested has left the capture pipeline.
+ *
+ * @param {ReadableStreamDefaultReader|null} reader A reader over a clone of
+ *   the capture track, or null when the browser cannot provide one.
+ * @returns {Promise<boolean>} True if a frame was acknowledged, false if the
+ *   fallback was used.
+ */
+async function awaitCapture(reader) {
+  if (reader) {
+    const { value, done } = await reader.read();
+    // VideoFrames hold GPU memory until closed, and a recording is a
+    // thousand of them.
+    if (value) value.close();
+    return !done;
+  }
+  // Fallback for a browser with no MediaStreamTrackProcessor: two animation
+  // frames, which lets the compositor run at least once between requests.
+  // It is a heuristic, not an acknowledgement, and it can still drop a frame
+  // under load -- there is no other signal to wait on.
+  await new Promise((resolve) => requestAnimationFrame(() => {
+    requestAnimationFrame(resolve);
+  }));
+  return false;
 }
 
 /**
@@ -1577,9 +1671,11 @@ async function recordFlight() {
  *
  * @param {Blob} blob The recording.
  * @param {number} elapsed Wall-clock seconds the capture actually took.
+ * @param {number} overrun Elapsed time as a multiple of the requested
+ *   duration. Above one means the renderer could not hold the frame rate.
  * @returns {void}
  */
-function offerDownload(blob, elapsed) {
+function offerDownload(blob, elapsed, overrun = 1) {
   const scene = (el('scene').value || 'scene').replace(/[^a-z0-9_-]+/gi, '-');
   const day = new Date().toISOString().slice(0, 10);
   const url = URL.createObjectURL(blob);
@@ -1594,7 +1690,13 @@ function offerDownload(blob, elapsed) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
   el('fly-note').textContent = `Saved ${link.download} `
     + `(${RECORDING.width}x${RECORDING.height}, ${RECORDING.fps} fps, `
-    + `${elapsed.toFixed(1)} s, ${(blob.size / 1e6).toFixed(1)} MB).`;
+    + `${elapsed.toFixed(1)} s, ${(blob.size / 1e6).toFixed(1)} MB).`
+    + (overrun > 1.05
+      ? ` This machine took ${overrun.toFixed(1)}x the requested time to render`
+        + ` at ${RECORDING.fps} fps, so the clip runs long and the encoder may`
+        + ' have dropped frames. Record at a lower fps or mesh resolution for'
+        + ' an exact clip.'
+      : '');
 }
 
 /**
