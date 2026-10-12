@@ -120,11 +120,31 @@ named `depthwizard-<scene>-<date>.webm`.
    *"Recording… the video follows the same path."*
 3. The browser offers the file when the path finishes.
 
-**It is frame-stepped, not screen-captured.** The flight is advanced by exactly
-1/30 s per frame and one frame is pushed to the encoder per step, so nothing is
-dropped if the machine stutters — a busy machine stretches the clip slightly
-instead. The canvas is resized to 1080p for the duration and put back
-afterwards, so the window size does not matter.
+**It is frame-stepped, not screen-captured.** The flight is advanced by one
+frame at a time, and the next frame is not rendered until the last one has
+been acknowledged as captured — a clone of the capture track read through
+`MediaStreamTrackProcessor` yields exactly one frame per request, so the loop
+waits on a real signal rather than on a clock. A render that misses its slot
+therefore lengthens the recording instead of costing a frame. The canvas is
+resized to 1080p for the duration and put back afterwards, so the window size
+does not matter.
+
+**Verified on 2026-10-12:** three consecutive Zermatt recordings at defaults,
+and one of scene 01, each **exactly 1081 frames over 35.99 s** — 36 s × 30 fps
++ 1 — and one more Zermatt run under twelve CPU-burning processes (load 18.8),
+also exact, in 36.3 s of wall clock. Before this, the same scene produced 941,
+1065 and 1019 frames on three runs.
+
+**The one case that still loses frames** is when the machine cannot render at
+the requested rate at all. Asking for 60 fps on Zermatt, where it manages
+about 28, the loop stretched 10 s of path into 21.3 s and every frame was
+captured, but the encoder wrote 582 of 601: MediaRecorder reports no
+backpressure and stamps frames with the clock, so neither the shortfall nor
+the stretched duration can be prevented from the page. **The panel says so**
+when the loop overruns its budget, and the fix is to record at a lower fps or
+a lower mesh resolution. Guaranteeing exactness in that case needs WebCodecs
+with explicit timestamps and a vendored WebM muxer, which is a much larger
+change than this is worth.
 
 **The panels are burned into the frame**, bottom left: scene, units, height
 range, exaggeration, and the same accuracy and land-cover wording the viewer

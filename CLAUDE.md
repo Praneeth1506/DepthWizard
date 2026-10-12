@@ -116,7 +116,18 @@ grid, relative or absolute.
       scenes at three exaggerations, sampling 20,000 points per curve.
       **Record video** flies the same path frame-stepped (`captureStream(0)` +
       `requestFrame()`) to a 1080p/30fps WebM, ~33 MB for 36 s; duration,
-      resolution and fps are overridable via `__record({...})`. The capture
+      resolution and fps are overridable via `__record({...})`. Each frame is
+      **gated on a capture acknowledgement** -- a clone of the track read
+      through `MediaStreamTrackProcessor` yields one frame per request -- so a
+      slow render lengthens the recording instead of dropping a frame; pacing
+      to a wall-clock deadline instead produced 941, 1065 and 1019 frames
+      against 1081 on the 2500 px scene (2026-10-11). Verified 2026-10-12:
+      four runs exactly 1081 frames at 35.99 s, including one under load 18.8.
+      **Frames are still lost when the machine cannot render at the requested
+      rate at all** (60 fps on Zermatt: 601 captured, 582 encoded, clip
+      stretched to 21 s) -- MediaRecorder exposes no backpressure and stamps
+      frames with the clock, the panel warns when the loop overruns, and
+      fixing it would need WebCodecs plus a vendored muxer. The capture
       goes through a compositing canvas so the **honesty panels are burned into
       every frame** — they are DOM, so a raw canvas capture would have dropped
       them from the one artefact most likely to be watched without the app
