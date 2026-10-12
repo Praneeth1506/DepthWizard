@@ -1,0 +1,58 @@
+DepthWizard
+Copyright 2026 [YOUR FULL NAME] and [TEAMMATE FULL NAME] (team Usurpers)
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It bundles some third-party material and depends on more. Each item remains
+under its own licence and is NOT relicensed by this project.
+
+BUNDLED IN THIS REPOSITORY
+
+1. three.js r170 (src/stage3_render/vendor/)
+   MIT licence. Copyright 2010-2024 Three.js Authors.
+   The licence text is kept in src/stage3_render/vendor/LICENSE-three.js.
+
+2. Six GAMUS sample images (sample_data/)
+   CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/). Included as test
+   imagery, converted from the dataset's original HDF5 format to PNG. Credit
+   to the GAMUS dataset authors; see the dataset's own page for the citation.
+
+NOT BUNDLED (downloaded or installed separately)
+
+3. Depth Anything V2
+   Code: Apache-2.0.
+   Model weights: the Small model is Apache-2.0. The Base, Large and Giant
+   models are CC-BY-NC-4.0 (non-commercial). The Stage 1 depth model used for
+   the reported results is Large, so running that pipeline is limited to
+   non-commercial use. Weights are downloaded at run time and are not part of
+   this repository. The Small model is used as the frozen backbone of our
+   land-cover segmentation head.
+   https://github.com/DepthAnything/Depth-Anything-V2
+
+4. RDAH-Net
+   No RDAH-Net code is included in this repository. The authors' repository
+   is cloned separately into external/ (untracked) and carries its own MIT
+   LICENSE. Its pretrained checkpoints are distributed by the authors through
+   Figshare with no licence stated in the repository, so they are not
+   redistributed here. Please cite the RDAH-Net paper as its authors request.
+   https://github.com/Elenairene/RDAH-Net
+
+5. GAMUS dataset (full)
+   CC-BY-4.0. Used for validation and to train the land-cover segmentation
+   head. The trained head inherits the attribution requirement.
+
+6. Copernicus DEM GLO-30
+   Where this project uses or adapts Copernicus data, the required notice is:
+   Produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and
+   (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by
+   the European Union and ESA; all rights reserved.
+
+7. SRTM elevation data (NASA/USGS), used only as a documented fallback.
+
+8. Python libraries, each under its own licence (from installed package
+   metadata): torch (BSD-style and Apache-2.0 components), torchvision (BSD),
+   transformers (Apache-2.0), Pillow (MIT-CMU), rasterio (BSD-3-Clause),
+   numpy (BSD-3-Clause and others), PyYAML (MIT), pytest (MIT), astral
+   (Apache-2.0), fastapi (MIT), uvicorn (BSD-3-Clause), python-multipart
+   (Apache-2.0), h5py (BSD-3-Clause, used by tools only). The installed
+   package metadata is the authoritative source.

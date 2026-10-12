@@ -278,3 +278,38 @@ raises `NotImplementedError` — it fixes the contract the three calibration
 tiers will satisfy. Implement it in `src/stage2_calibration/`, not there.
 
 [dav2]: https://huggingface.co/depth-anything/Depth-Anything-V2-Large-hf
+
+## License
+
+DepthWizard's own source code is released under the **Apache License 2.0**.
+See the [LICENSE](LICENSE) file for the full text and the [NOTICE](NOTICE)
+file for copyright and third-party attributions.
+
+We chose Apache-2.0 because it is an OSI-approved open source licence, it
+matches the licence of the Depth Anything V2 code and of the Hugging Face
+`transformers` library this project builds on, and it includes an explicit
+patent grant.
+
+### Third-party components keep their own licences
+
+This project does not relicense anything it depends on. It does not include
+any model weights. It bundles two small third-party items, three.js (in
+`src/stage3_render/vendor/`) and six GAMUS sample images (in `sample_data/`),
+and both are credited in NOTICE.
+
+| Component | Licence | What it means for you |
+|---|---|---|
+| Depth Anything V2 code | Apache-2.0 | Free to use and modify |
+| Depth Anything V2 Small weights | Apache-2.0 | Free to use |
+| Depth Anything V2 Large weights | CC-BY-NC-4.0 | **Non-commercial use only** |
+| RDAH-Net code | MIT | Not included here; keep its notice if you reuse its code |
+| RDAH-Net checkpoints | No licence stated | Not redistributed here; get them from the authors |
+| GAMUS dataset and the six sample images | CC-BY-4.0 | Attribution required |
+| three.js r170 (bundled) | MIT | Notice kept in `src/stage3_render/vendor/` |
+| Copernicus DEM GLO-30 | Free licence, attribution required | See NOTICE for the required wording |
+
+**Important:** the accuracy figures reported for this project were produced
+with the Depth Anything V2 **Large** model. Running the pipeline with Large
+therefore means your use is limited to non-commercial purposes, even though
+DepthWizard's own code is Apache-2.0. The Small model can be used without that
+restriction, but we have not measured its accuracy in this project.
