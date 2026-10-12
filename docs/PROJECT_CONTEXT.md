@@ -8,7 +8,7 @@ This document is the persistent project knowledge for an SIH 2026 submission. Re
 
 **Organization:** Indian Space Research Organisation (ISRO), Department of Space / SAC
 **Category:** Software &nbsp;|&nbsp; **Theme:** Disaster Management &nbsp;|&nbsp; **Event:** Smart India Hackathon 2026
-**Contacts:** Hemant Kumar Lalwani (hemant.lalwani@sac.isro.gov.in), Ashutosh Gupta (ashutoshg@sac.isro.gov.in), Jugal Patel (jugal.patel@sac.isro.gov.in)
+**Contacts:** SAC/ISRO problem-statement contacts (see the SIH portal)
 
 **Goal:** Build an end-to-end software pipeline that converts a **single-view optical RGB remote-sensing image** into a **high-precision elevation map**, then renders that elevation as an **interactive, navigable 3D scene**.
 
