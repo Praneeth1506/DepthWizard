@@ -41,9 +41,9 @@
     "6": 93463
   },
   "source": {
-    "height": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/tierc_heights/PHL_6150_tierc.npy",
-    "texture": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/val_rgb/PHL_6150.png",
-    "labels": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/tierc_heights/PHL_6150_labels.npy"
+    "height": "<local scratch dir>/tierc_heights/PHL_6150_tierc.npy",
+    "texture": "<local scratch dir>/val_rgb/PHL_6150.png",
+    "labels": "<local scratch dir>/tierc_heights/PHL_6150_labels.npy"
   },
   "provenance": {}
 }

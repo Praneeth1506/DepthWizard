@@ -36,8 +36,8 @@
   },
   "label_coverage": null,
   "source": {
-    "height": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/tierc_heights/DC_43_50_gtndsm.npy",
-    "texture": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/val_rgb/DC_43_50.png",
+    "height": "<local scratch dir>/tierc_heights/DC_43_50_gtndsm.npy",
+    "texture": "<local scratch dir>/val_rgb/DC_43_50.png",
     "labels": null
   },
   "provenance": {}

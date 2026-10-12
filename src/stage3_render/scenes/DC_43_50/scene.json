@@ -36,13 +36,13 @@
       "min_valid_pixels": 10000
     },
     "pixels_masked_to_nan": 480824,
-    "invalidity_source": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/04a1a6f9-3e65-47e2-98a7-362dae12a089/scratchpad/DC_43_50_gt.npy",
+    "invalidity_source": "<local scratch dir>/DC_43_50_gt.npy",
     "note": "Masked fill (e.g. the DC -5.000 value) is stored as NaN so the renderer can show it as absent. It must never be drawn at its raw value, which would look like a real depression."
   },
   "label_coverage": null,
   "source": {
-    "height": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/04a1a6f9-3e65-47e2-98a7-362dae12a089/scratchpad/DC_43_50_h.npy",
-    "texture": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/val_rgb/DC_43_50.png",
+    "height": "<local scratch dir>/DC_43_50_h.npy",
+    "texture": "<local scratch dir>/val_rgb/DC_43_50.png",
     "labels": null
   },
   "provenance": {}

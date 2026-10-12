@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "tool": "tools/gamus_convert.py",
   "generated_utc": "2026-09-23T08:53:42.886142+00:00",
-  "source_root": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus",
+  "source_root": "<local scratch dir>/gamus",
   "tile_count": 6,
   "cities": [
     "DC",
@@ -35,9 +35,9 @@
       "split": "unknown",
       "filename_variant": "_RGB",
       "source": {
-        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_01_25_RGB.h5",
-        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_01_25_AGL.h5",
-        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_01_25_CLS.h5"
+        "rgb_h5": "<local scratch dir>/gamus/DC_01_25_RGB.h5",
+        "ndsm_h5": "<local scratch dir>/gamus/DC_01_25_AGL.h5",
+        "labels_h5": "<local scratch dir>/gamus/DC_01_25_CLS.h5"
       },
       "shape": {
         "height": 1024,
@@ -98,9 +98,9 @@
       "split": "unknown",
       "filename_variant": "_RGB",
       "source": {
-        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_04_23_RGB.h5",
-        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_04_23_AGL.h5",
-        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/DC_04_23_CLS.h5"
+        "rgb_h5": "<local scratch dir>/gamus/DC_04_23_RGB.h5",
+        "ndsm_h5": "<local scratch dir>/gamus/DC_04_23_AGL.h5",
+        "labels_h5": "<local scratch dir>/gamus/DC_04_23_CLS.h5"
       },
       "shape": {
         "height": 1024,
@@ -163,9 +163,9 @@
       "split": "unknown",
       "filename_variant": "_IMG",
       "source": {
-        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22835_IMG.h5",
-        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22835_AGL.h5",
-        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22835_CLS.h5"
+        "rgb_h5": "<local scratch dir>/gamus/NYC_22835_IMG.h5",
+        "ndsm_h5": "<local scratch dir>/gamus/NYC_22835_AGL.h5",
+        "labels_h5": "<local scratch dir>/gamus/NYC_22835_CLS.h5"
       },
       "shape": {
         "height": 1024,
@@ -223,9 +223,9 @@
       "split": "unknown",
       "filename_variant": "_IMG",
       "source": {
-        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22836_IMG.h5",
-        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22836_AGL.h5",
-        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/NYC_22836_CLS.h5"
+        "rgb_h5": "<local scratch dir>/gamus/NYC_22836_IMG.h5",
+        "ndsm_h5": "<local scratch dir>/gamus/NYC_22836_AGL.h5",
+        "labels_h5": "<local scratch dir>/gamus/NYC_22836_CLS.h5"
       },
       "shape": {
         "height": 1024,
@@ -283,9 +283,9 @@
       "split": "unknown",
       "filename_variant": "_RGB",
       "source": {
-        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0451_RGB.h5",
-        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0451_AGL.h5",
-        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0451_CLS.h5"
+        "rgb_h5": "<local scratch dir>/gamus/PHL_0451_RGB.h5",
+        "ndsm_h5": "<local scratch dir>/gamus/PHL_0451_AGL.h5",
+        "labels_h5": "<local scratch dir>/gamus/PHL_0451_CLS.h5"
       },
       "shape": {
         "height": 1024,
@@ -339,9 +339,9 @@
       "split": "unknown",
       "filename_variant": "_RGB",
       "source": {
-        "rgb_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0496_RGB.h5",
-        "ndsm_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0496_AGL.h5",
-        "labels_h5": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/13f7a2e5-3021-4e24-932f-308e764128cf/scratchpad/gamus/PHL_0496_CLS.h5"
+        "rgb_h5": "<local scratch dir>/gamus/PHL_0496_RGB.h5",
+        "ndsm_h5": "<local scratch dir>/gamus/PHL_0496_AGL.h5",
+        "labels_h5": "<local scratch dir>/gamus/PHL_0496_CLS.h5"
       },
       "shape": {
         "height": 1024,

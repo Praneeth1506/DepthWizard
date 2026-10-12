@@ -51,7 +51,7 @@
     },
     "ground_truth": {
       "dataset": "GAMUS",
-      "directory": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/8e2e0d55-ad5b-4642-a306-46aff28b949e/scratchpad/stage/_tiles",
+      "directory": "<local scratch dir>/stage/_tiles",
       "quantity": "nDSM (height above ground), not DSM",
       "pixel_size_m": 0.33,
       "sensor": "aerial orthophoto",

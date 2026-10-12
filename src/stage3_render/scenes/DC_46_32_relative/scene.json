@@ -38,8 +38,8 @@
   },
   "label_coverage": null,
   "source": {
-    "height": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/04a1a6f9-3e65-47e2-98a7-362dae12a089/scratchpad/DC_46_32_rel.npy",
-    "texture": "/private/tmp/claude-501/-Users-praneethv-Desktop-DepthWizard/43bd4f35-49a9-4c2a-8dec-c57d624c0909/scratchpad/val_rgb/DC_46_32.png",
+    "height": "<local scratch dir>/DC_46_32_rel.npy",
+    "texture": "<local scratch dir>/val_rgb/DC_46_32.png",
     "labels": null
   },
   "provenance": {}
